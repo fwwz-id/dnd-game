@@ -12,7 +12,7 @@ import { ADVENTURES, summary } from '../public/adventures.js';
 import * as E from '../public/engine.js';
 import { runTurn, publicView } from '../public/dm.js';
 
-const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
+const PUBLIC = fileURLToPath(new URL('../web/dist/', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const hash = promisify(scrypt), id = () => randomBytes(9).toString('base64url');
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };

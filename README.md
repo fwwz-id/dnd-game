@@ -7,6 +7,7 @@ A private D&D-style game for friends and family. Players build heroes, keep a ro
 You need Node 22.13 or newer.
 
     npm install
+    npm run build            # builds the screens into web/dist
     cp .env.example .env     # add your narrator key and an invite code
     npm start                # http://localhost:3000
 
@@ -39,10 +40,13 @@ To use Claude instead, leave the NARRATOR lines out and set `ANTHROPIC_API_KEY`.
 | `public/engine.js` | Dice, turns, combat, rest, level-ups. No AI |
 | `public/dm.js` | The narrator's instructions, and the tools it may use to change the game |
 | `public/adventures.js` | The four written adventures, and the format for AI-written ones |
-| `public/app.js`, `art.js`, `style.css` | The screens and drawings |
-| `public/text.js` | Every translation and explanation. Write screens in English with `` t`...` ``, then add the Indonesian here; a test lists what is missing |
-| `public/backends.js` | Talks to the server, or runs solo inside a Claude artifact |
+| `web/src/*.tsx`, `style.css` | The screens and drawings, in TypeScript with Preact |
+| `web/src/rules.ts` | The only place the screens touch the rules, with their types |
+| `web/src/text.ts` | Every translation and explanation. Write screens in English with `` t`...` ``, then add the Indonesian here; a test lists what is missing |
+| `web/src/api.ts` | Talks to the server |
 | `server/` | Accounts, saved data, live games, and the AI services |
+
+To work on the screens, run the server, then `npm --prefix web run dev`, which reloads as you edit.
 
 The AI never rolls dice or edits a character. It asks the engine to, and narrates the result.
 
