@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import * as R from '../../public/rules.js';
 import { t, setLang, translated, ABILITY_HELP, SKILL_HELP, CLASS_HELP, FEATURE_HELP } from '../src/text.ts';
+
+const R = JSON.parse(readFileSync(new URL('../../game/rules.json', import.meta.url), 'utf8'));
 
 test('t fills in values, reorders them, and leaves unknown text alone', () => {
   setLang('Bahasa Indonesia');
@@ -35,13 +36,13 @@ function keysIn(src: string) {
 }
 
 test('every sentence on the screens and in the rules has Indonesian', () => {
-  const lineages = Object.values(R.SPECIES).flatMap((s: any) => Object.values(s.lineages || {}));
+  const lineages = Object.values<any>(R.SPECIES).flatMap((s: any) => Object.values(s.lineages || {}));
   const words = [
     ...keysIn(screens), ...[...screens.matchAll(/(?:toast|new Error)\('([^']+)'\)/g)].map(m => m[1]),
-    ...Object.values(R.ABILITIES), ...Object.values(R.SKILLS).map(s => s[0]),
-    ...Object.values(R.SPECIES).flatMap(s => [s.blurb, s.lineageLabel, ...s.traits]), ...lineages.flatMap(l => [l.note, l.breath]),
-    ...Object.values(R.CLASSES).flatMap(c => [c.blurb, ...(c.items || [])]), ...Object.values(R.BACKGROUNDS).flatMap(b => [b.name, b.blurb, b.feat]),
-    ...Object.values(R.SPELLS).flatMap(s => [s.text, s.type]),
+    ...Object.values(R.ABILITIES), ...Object.values<any>(R.SKILLS).map(s => s[0]),
+    ...Object.values<any>(R.SPECIES).flatMap(s => [s.blurb, s.lineageLabel, ...s.traits]), ...lineages.flatMap(l => [l.note, l.breath]),
+    ...Object.values<any>(R.CLASSES).flatMap(c => [c.blurb, ...(c.items || [])]), ...Object.values<any>(R.BACKGROUNDS).flatMap(b => [b.name, b.blurb, b.feat]),
+    ...Object.values<any>(R.SPELLS).flatMap(s => [s.text, s.type]),
   ].filter(Boolean);
   assert.ok(words.length > 300);
   assert.deepEqual([...new Set(words)].filter(w => !translated(w)), []);
@@ -49,7 +50,7 @@ test('every sentence on the screens and in the rules has Indonesian', () => {
 
 test('every ability, skill, class and feature is explained', () => {
   for (const [help, all] of [[ABILITY_HELP, R.ABILITIES], [SKILL_HELP, R.SKILLS], [CLASS_HELP, R.CLASSES]]) assert.deepEqual(Object.keys(help).sort(), Object.keys(all).sort());
-  const features = [...Object.values(R.CLASSES).flatMap(c => Object.values(c.features).flat()), ...Object.values(R.BACKGROUNDS).map(b => b.feat)];
+  const features = [...Object.values<any>(R.CLASSES).flatMap(c => Object.values(c.features).flat()), ...Object.values<any>(R.BACKGROUNDS).map(b => b.feat)];
   assert.deepEqual(features.filter(f => !FEATURE_HELP[f]), []);
 });
 

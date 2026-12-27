@@ -1,0 +1,569 @@
+// Package game holds the rules, the dice and the narrator's tools. It never
+// touches the network. Numbers follow the D&D System Reference Document 5.2.1
+// (CC-BY-4.0, see README).
+package game
+
+import (
+	"cmp"
+	_ "embed"
+	"encoding/json/v2"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// The one copy of the rules data. The screens are built with the same file.
+//
+//go:embed rules.json
+var rulesJSON []byte
+
+type Lineage struct {
+	Name        string   `json:"name"`
+	Resist      []string `json:"resist"`
+	Breath      string   `json:"breath"`
+	Cantrips    []string `json:"cantrips"`
+	Giant       string   `json:"giant"`
+	Feat        string   `json:"feat"`
+	ExtraSkills int      `json:"extraSkills"`
+}
+
+type Species struct {
+	Name           string             `json:"name"`
+	LineageLabel   string             `json:"lineageLabel"`
+	Lineages       map[string]Lineage `json:"lineages"`
+	Resist         []string           `json:"resist"`
+	HPPerLevel     int                `json:"hpPerLevel"`
+	ExtraSkills    int                `json:"extraSkills"`
+	ExtraSkillFrom []string           `json:"extraSkillFrom"`
+	MentalSaves    bool               `json:"mentalSaves"`
+	Lucky          bool               `json:"lucky"`
+	Inspiration    bool               `json:"inspiration"`
+	Relentless     bool               `json:"relentless"`
+}
+
+type Background struct {
+	Name      string         `json:"name"`
+	Abilities []string       `json:"abilities"`
+	Skills    []string       `json:"skills"`
+	Cantrips  []string       `json:"cantrips"`
+	Free      map[string]int `json:"free"`
+	CastWith  string         `json:"castWith"`
+	Alert     bool           `json:"alert"`
+	Savage    bool           `json:"savage"`
+	Gold      int            `json:"gold"`
+}
+
+type Weapon struct {
+	Name    string `json:"name"`
+	Dmg     string `json:"dmg"`
+	Type    string `json:"type"`
+	Finesse bool   `json:"finesse"`
+	Ranged  bool   `json:"ranged"`
+	Mastery string `json:"mastery"`
+}
+
+type Armor struct {
+	Name   string `json:"name"`
+	Base   int    `json:"base"`
+	MaxDex *int   `json:"maxDex"`
+}
+
+type Class struct {
+	Name      string           `json:"name"`
+	HD        int              `json:"hd"`
+	Prime     []string         `json:"prime"`
+	Saves     []string         `json:"saves"`
+	Pick      int              `json:"pick"`
+	Skills    []string         `json:"skills"`
+	Weapons   []string         `json:"weapons"`
+	Armor     string           `json:"armor"`
+	Shield    bool             `json:"shield"`
+	Items     []string         `json:"items"`
+	Gold      int              `json:"gold"`
+	Mastery   bool             `json:"mastery"`
+	Defense   bool             `json:"defense"`
+	Expertise int              `json:"expertise"`
+	Cast      string           `json:"cast"`
+	Slots     [][]int          `json:"slots"`
+	Pact      bool             `json:"pact"`
+	Cantrips  int              `json:"cantrips"`
+	Spells    int              `json:"spells"`
+	Free      map[string]int   `json:"free"`
+	Features  map[int][]string `json:"features"`
+}
+
+// Spell kinds: attack | save | missile | heal | ward | control | mark | story.
+// Up is the extra dice per higher slot.
+type Spell struct {
+	Level    int      `json:"level"`
+	Name     string   `json:"name"`
+	Classes  []string `json:"classes"`
+	Kind     string   `json:"kind"`
+	Save     string   `json:"save"`
+	Dmg      string   `json:"dmg"`
+	Type     string   `json:"type"`
+	Targets  int      `json:"targets"`
+	Beams    bool     `json:"beams"`
+	Half     bool     `json:"half"`
+	Up       string   `json:"up"`
+	Rider    string   `json:"rider"`
+	Effect   string   `json:"effect"`
+	Party    bool     `json:"party"`
+	Self     bool     `json:"self"`
+	Conc     bool     `json:"conc"`
+	Once     bool     `json:"once"`
+	Max      int      `json:"max"`
+	Bonus    bool     `json:"bonus"`
+	Humanoid bool     `json:"humanoid"`
+	AddMod   bool     `json:"addMod"`
+	Drain    bool     `json:"drain"`
+}
+
+type Monster struct {
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	AC        int    `json:"ac"`
+	HP        int    `json:"hp"`
+	Abilities [6]int `json:"abilities"` // in the order of AbilityKeys
+	XP        int    `json:"xp"`
+	Count     int    `json:"count"` // attacks per turn
+	Attack    struct {
+		Name     string `json:"name"`
+		Hit      int    `json:"hit"`
+		Dmg      string `json:"dmg"`
+		Type     string `json:"type"`
+		Plus     string `json:"plus"`
+		PlusType string `json:"plusType"`
+	} `json:"attack"`
+	Humanoid  bool     `json:"humanoid"`
+	Fortitude bool     `json:"fortitude"`
+	Immune    []string `json:"immune"`
+	Resist    []string `json:"resist"`
+	Weak      []string `json:"weak"`
+	Breath    *struct {
+		Name string `json:"name"`
+		DC   int    `json:"dc"`
+		Save string `json:"save"`
+		Dmg  string `json:"dmg"`
+		Type string `json:"type"`
+	} `json:"breath"`
+}
+
+var AbilityKeys = []string{"str", "dex", "con", "int", "wis", "cha"}
+
+var rules struct {
+	Abilities     map[string]string     `json:"ABILITIES"`
+	StandardArray []int                 `json:"STANDARD_ARRAY"`
+	PointCost     map[int]int           `json:"POINT_COST"`
+	PointBudget   int                   `json:"POINT_BUDGET"`
+	MaxLevel      int                   `json:"MAX_LEVEL"`
+	XPFor         []int                 `json:"XP_FOR"` // index = level
+	Skills        map[string][2]string  `json:"SKILLS"` // name, ability
+	Species       map[string]Species    `json:"SPECIES"`
+	Backgrounds   map[string]Background `json:"BACKGROUNDS"`
+	Weapons       map[string]Weapon     `json:"WEAPONS"`
+	Armor         map[string]Armor      `json:"ARMOR"`
+	Classes       map[string]Class      `json:"CLASSES"`
+	Spells        map[string]Spell      `json:"SPELLS"`
+	Monsters      map[string]Monster    `json:"MONSTERS"`
+}
+
+var skillKeys, spellKeys, monsterKeys []string
+
+func init() {
+	if err := json.Unmarshal(rulesJSON, &rules); err != nil {
+		panic(err)
+	}
+	skillKeys = slices.Sorted(maps.Keys(rules.Skills))
+	spellKeys = slices.Sorted(maps.Keys(rules.Spells))
+	monsterKeys = slices.Sorted(maps.Keys(rules.Monsters))
+	if err := json.Unmarshal(adventuresJSON, &Adventures); err != nil {
+		panic(err)
+	}
+}
+
+// RuleError is a mistake by the player. Its text is safe to show them.
+type RuleError string
+
+func (e RuleError) Error() string { return string(e) }
+
+func bad(format string, a ...any) error { return RuleError(fmt.Sprintf(format, a...)) }
+
+type Hero struct {
+	ID         string         `json:"id"`
+	Name       string         `json:"name"`
+	Species    string         `json:"species"`
+	Lineage    string         `json:"lineage"`
+	Cls        string         `json:"cls"`
+	Background string         `json:"background"`
+	Base       map[string]int `json:"base"`
+	Bonus      map[string]int `json:"bonus"`
+	ASI        map[string]int `json:"asi"`
+	Skills     []string       `json:"skills"`
+	Cantrips   []string       `json:"cantrips"`
+	Spells     []string       `json:"spells"`
+	Look       int            `json:"look"`
+	Bio        string         `json:"bio"`
+	Level      int            `json:"level"`
+	XP         int            `json:"xp"`
+	Gold       int            `json:"gold"`
+	Potions    int            `json:"potions"`
+	Items      []string       `json:"items"`
+	Victories  int            `json:"victories"`
+}
+
+func (h *Hero) lineage() Lineage { return rules.Species[h.Species].Lineages[h.Lineage] }
+
+func mod(score int) int { return score/2 - 5 }
+
+func signed(n int) string {
+	if n < 0 {
+		return fmt.Sprintf("−%d", -n)
+	}
+	return fmt.Sprintf("+%d", n)
+}
+
+// cut trims a text and shortens it to n characters.
+func cut(s string, n int) string {
+	if r := []rune(strings.TrimSpace(s)); len(r) > n {
+		return string(r[:n])
+	}
+	return strings.TrimSpace(s)
+}
+
+func clamp(n, lo, hi int) int { return min(hi, max(lo, n)) }
+
+func spellsFor(cls string, level int) (ids []string) {
+	for _, id := range spellKeys {
+		if s := rules.Spells[id]; s.Level == level && slices.Contains(s.Classes, cls) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// BuildHero turns untrusted player choices into a new level 1 hero.
+func BuildHero(c Hero) (*Hero, error) {
+	name := cut(c.Name, 30)
+	sp, okSpecies := rules.Species[c.Species]
+	cl, okClass := rules.Classes[c.Cls]
+	bg, okBackground := rules.Backgrounds[c.Background]
+	switch {
+	case name == "":
+		return nil, bad("Give your hero a name.")
+	case !okSpecies:
+		return nil, bad("Choose a species.")
+	case !okClass:
+		return nil, bad("Choose a class.")
+	case !okBackground:
+		return nil, bad("Choose a background.")
+	}
+	ln, ok := sp.Lineages[c.Lineage]
+	if sp.Lineages == nil {
+		c.Lineage = ""
+	} else if !ok {
+		return nil, bad("Choose your %s.", strings.ToLower(sp.LineageLabel))
+	}
+
+	base, bonus := map[string]int{}, map[string]int{}
+	var scores, spread []int
+	points, buyable := 0, true
+	for _, k := range AbilityKeys {
+		base[k], bonus[k] = c.Base[k], c.Bonus[k]
+		scores = append(scores, base[k])
+		cost, ok := rules.PointCost[base[k]]
+		points, buyable = points+cost, buyable && ok
+		if slices.Contains(bg.Abilities, k) {
+			spread = append(spread, bonus[k])
+		} else if bonus[k] != 0 {
+			spread = nil
+			break
+		}
+	}
+	slices.Sort(spread)
+	if !slices.Equal(spread, []int{0, 1, 2}) && !slices.Equal(spread, []int{1, 1, 1}) {
+		return nil, bad("Place your background bonus: +2 and +1, or +1 three times.")
+	}
+	slices.SortFunc(scores, func(a, b int) int { return b - a })
+	if !slices.Equal(scores, rules.StandardArray) && !(buyable && points <= rules.PointBudget) {
+		return nil, bad("Those ability scores go over the point budget.")
+	}
+
+	// Class picks must come from the class list; the rest from the species' list.
+	extra, notClass, notExtra := sp.ExtraSkills+ln.ExtraSkills, 0, 0
+	for i, s := range c.Skills {
+		if _, ok := rules.Skills[s]; !ok || slices.Contains(bg.Skills, s) || slices.Contains(c.Skills[:i], s) {
+			return nil, bad("Check your skill choices.")
+		}
+		inClass, inExtra := slices.Contains(cl.Skills, s), sp.ExtraSkillFrom == nil || slices.Contains(sp.ExtraSkillFrom, s)
+		if !inClass {
+			notClass++
+		}
+		if !inExtra {
+			notExtra++
+		}
+		if !inClass && !inExtra {
+			return nil, bad("Some of those skills are not on your class list.")
+		}
+	}
+	if len(c.Skills) != cl.Pick+extra {
+		return nil, bad("Choose %d skills.", cl.Pick+extra)
+	}
+	if notClass > extra || notExtra > cl.Pick {
+		return nil, bad("Some of those skills are not on your class list.")
+	}
+	if !allowed(c.Cantrips, spellsFor(c.Cls, 0), cl.Cantrips) {
+		return nil, bad("Choose %d cantrips.", cl.Cantrips)
+	}
+	if !allowed(c.Spells, spellsFor(c.Cls, 1), cl.Spells) {
+		return nil, bad("Choose %d level 1 spells.", cl.Spells)
+	}
+	return &Hero{
+		Name: name, Species: c.Species, Lineage: c.Lineage, Cls: c.Cls, Background: c.Background, Base: base, Bonus: bonus, ASI: map[string]int{},
+		Skills: c.Skills, Cantrips: c.Cantrips, Spells: c.Spells, Look: clamp(c.Look, 0, 5), Bio: cut(c.Bio, 600),
+		Level: 1, Gold: bg.Gold + cl.Gold, Potions: 2, Items: slices.Clone(cl.Items),
+	}, nil
+}
+
+// allowed reports whether picks are n different entries of from.
+func allowed(picks, from []string, n int) bool {
+	for i, p := range picks {
+		if !slices.Contains(from, p) || slices.Contains(picks[:i], p) {
+			return false
+		}
+	}
+	return len(picks) == n
+}
+
+type Attack struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Hit     int    `json:"hit"`
+	Dmg     string `json:"dmg"`
+	Bonus   int    `json:"bonus"`
+	Ability string `json:"ability"`
+	Type    string `json:"type"`
+	Ranged  bool   `json:"ranged"`
+	Finesse bool   `json:"finesse"`
+	Mastery string `json:"mastery"`
+
+	spell, drain bool
+	rider        string
+	smite        int
+}
+
+// Sheet is everything derived from a hero: scores, AC, HP, attacks, slots.
+type Sheet struct {
+	Prof           int            `json:"prof"`
+	Scores         map[string]int `json:"scores"`
+	Mods           map[string]int `json:"mods"`
+	Skills         map[string]int `json:"skills"`
+	Saves          map[string]int `json:"saves"`
+	Trained        []string       `json:"trained"`
+	HPMax          int            `json:"hpMax"`
+	AC             int            `json:"ac"`
+	Init           int            `json:"init"`
+	Attacks        []Attack       `json:"attacks"`
+	AttacksPerTurn int            `json:"attacksPerTurn"`
+	Cantrips       []string       `json:"cantrips"`
+	Spells         []string       `json:"spells"`
+	Free           map[string]int `json:"free"`
+	Slots          []int          `json:"slots"`
+	SpellHit       int            `json:"spellHit"`
+	SpellDC        int            `json:"spellDC"`
+	SpellMod       int            `json:"spellMod"`
+	Savage         bool           `json:"savage"`
+	Resist         []string       `json:"resist"`
+	Breath         string         `json:"breath"`
+	Giant          string         `json:"giant"`
+	Features       []string       `json:"features"`
+	ArmorName      string         `json:"armorName"`
+}
+
+func (s *Sheet) knows(spell string) bool {
+	return slices.Contains(s.Cantrips, spell) || slices.Contains(s.Spells, spell)
+}
+
+func union(lists ...[]string) (out []string) {
+	for _, l := range lists {
+		for _, x := range l {
+			if !slices.Contains(out, x) {
+				out = append(out, x)
+			}
+		}
+	}
+	return out
+}
+
+func NewSheet(h *Hero, effects Effects) *Sheet {
+	c, sp, ln, bg := rules.Classes[h.Cls], rules.Species[h.Species], h.lineage(), rules.Backgrounds[h.Background]
+	prof := 2 + (h.Level-1)/4
+	s := &Sheet{
+		Prof: prof, Scores: map[string]int{}, Mods: map[string]int{}, Skills: map[string]int{}, Saves: map[string]int{}, Free: map[string]int{},
+		Trained: union(bg.Skills, h.Skills), Cantrips: union(h.Cantrips, ln.Cantrips, bg.Cantrips), AttacksPerTurn: 1,
+		Savage: bg.Savage || ln.Feat == "savage", Resist: union(sp.Resist, ln.Resist), Breath: ln.Breath, Giant: ln.Giant,
+	}
+	for _, k := range AbilityKeys {
+		s.Scores[k] = min(20, h.Base[k]+h.Bonus[k]+h.ASI[k])
+		s.Mods[k] = mod(s.Scores[k])
+		s.Saves[k] = s.Mods[k]
+		if slices.Contains(c.Saves, k) {
+			s.Saves[k] += prof
+		}
+	}
+	// Expertise goes to the trained skills that use the class's best abilities.
+	expert := slices.Clone(s.Trained)
+	slices.SortStableFunc(expert, func(a, b string) int {
+		return cmp.Compare(slices.Index(c.Prime, rules.Skills[a][1]), slices.Index(c.Prime, rules.Skills[b][1]))
+	})
+	expert = expert[:c.Expertise]
+	for k, skill := range rules.Skills {
+		s.Skills[k] = s.Mods[skill[1]]
+		switch {
+		case slices.Contains(expert, k):
+			s.Skills[k] += prof * 2
+		case slices.Contains(s.Trained, k):
+			s.Skills[k] += prof
+		case h.Cls == "bard" && h.Level >= 2:
+			s.Skills[k] += prof / 2
+		}
+	}
+	s.HPMax = c.HD + s.Mods["con"] + (h.Level-1)*max(1, c.HD/2+1+s.Mods["con"]) + sp.HPPerLevel*h.Level
+
+	armor := rules.Armor[c.Armor]
+	dex := s.Mods["dex"]
+	s.ArmorName = armor.Name
+	s.AC = armor.Base + dex
+	if armor.MaxDex != nil {
+		s.AC = armor.Base + min(dex, *armor.MaxDex)
+	}
+	switch h.Cls {
+	case "barbarian":
+		s.AC = 10 + dex + s.Mods["con"]
+	case "monk":
+		s.AC = 10 + dex + s.Mods["wis"]
+	}
+	if c.Armor == "none" {
+		s.ArmorName = "Unarmored"
+		if effects.has("magearmor") {
+			s.AC = max(s.AC, 13+dex)
+		}
+	}
+	if c.Shield {
+		s.AC += 2
+		s.ArmorName += " and shield"
+	}
+	if c.Defense {
+		s.AC++
+	}
+	if effects.has("faith") {
+		s.AC += 2
+	}
+
+	for _, id := range c.Weapons {
+		w := rules.Weapons[id]
+		a := Attack{ID: id, Name: w.Name, Dmg: w.Dmg, Ability: "str", Type: w.Type, Ranged: w.Ranged, Finesse: w.Finesse}
+		if w.Ranged || ((w.Finesse || h.Cls == "monk") && dex > s.Mods["str"]) {
+			a.Ability = "dex"
+		}
+		if h.Cls == "monk" {
+			a.Dmg = "1d6"
+			if h.Level >= 5 {
+				a.Dmg = "1d8"
+			}
+		}
+		if c.Mastery {
+			a.Mastery = w.Mastery
+		}
+		a.Bonus = s.Mods[a.Ability]
+		a.Hit = a.Bonus + prof
+		s.Attacks = append(s.Attacks, a)
+	}
+
+	cast := cmp.Or(c.Cast, bg.CastWith)
+	if cast == "" && ln.Cantrips != nil {
+		cast = slices.MaxFunc([]string{"int", "wis", "cha"}, func(a, b string) int { return s.Mods[a] - s.Mods[b] })
+	}
+	if cast != "" {
+		s.SpellMod = s.Mods[cast]
+		s.SpellHit = s.SpellMod + prof
+		s.SpellDC = 8 + s.SpellHit
+	}
+	maps.Copy(s.Free, bg.Free)
+	maps.Copy(s.Free, c.Free)
+	s.Spells = union(h.Spells, slices.Sorted(maps.Keys(s.Free)))
+	if c.Slots != nil {
+		s.Slots = slices.Clone(c.Slots[h.Level])
+	}
+	s.Init = dex
+	if bg.Alert || ln.Feat == "alert" {
+		s.Init += prof
+	}
+	for l := 1; l <= h.Level; l++ {
+		s.Features = append(s.Features, c.Features[l]...)
+	}
+	if slices.Contains(s.Features, "Extra Attack") {
+		s.AttacksPerTurn = 2
+	}
+	return s
+}
+
+type levelUp struct {
+	level int
+	got   []string
+}
+
+// gainXP adds XP, applies level-ups and returns what changed.
+func (h *Hero) gainXP(xp int) (news []levelUp) {
+	c := rules.Classes[h.Cls]
+	h.XP += max(0, xp)
+	for h.Level < rules.MaxLevel && h.XP >= rules.XPFor[h.Level+1] {
+		h.Level++
+		got := slices.Clone(c.Features[h.Level])
+		if h.Level == 4 {
+			scores, k := NewSheet(h, nil).Scores, c.Prime[1]
+			if i := slices.IndexFunc(c.Prime, func(p string) bool { return scores[p] <= 18 }); i >= 0 {
+				k = c.Prime[i]
+			}
+			h.ASI = map[string]int{k: 2}
+			got = append(got, "+2 "+rules.Abilities[k])
+		}
+		if c.Slots != nil {
+			if id := h.nextSpell(len(c.Slots[h.Level])); id != "" {
+				h.Spells = append(h.Spells, id)
+				got = append(got, rules.Spells[id].Name)
+			}
+		}
+		news = append(news, levelUp{h.Level, got})
+	}
+	return news
+}
+
+// nextSpell finds a spell the hero lacks, from the top level down, useful ones first.
+func (h *Hero) nextSpell(top int) string {
+	for l := top; l >= 1; l-- {
+		story := ""
+		for _, id := range spellsFor(h.Cls, l) {
+			if slices.Contains(h.Spells, id) {
+				continue
+			}
+			if rules.Spells[id].Kind != "story" {
+				return id
+			}
+			story = cmp.Or(story, id)
+		}
+		if story != "" {
+			return story
+		}
+	}
+	return ""
+}
+
+func (h *Hero) describe() string {
+	name := rules.Species[h.Species].Name
+	if h.Species == "elf" || h.Species == "gnome" {
+		name = h.lineage().Name
+	}
+	return name + " " + strings.ToLower(rules.Classes[h.Cls].Name)
+}

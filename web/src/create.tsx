@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import * as api from './api';
 import { Portrait } from './art';
-import { ABILITIES, ABILITY_KEYS, BACKGROUNDS, CLASSES, POINT_BUDGET, POINT_COST, SKILLS, SKILL_KEYS, SPECIES, SPELLS, STANDARD_ARRAY, WEAPONS, granted, mod, preview, signed, skillPicks, spellsFor, suggest, type Ability, type Draft, type Sheet } from './rules';
+import { ABILITIES, ABILITY_KEYS, BACKGROUNDS, CLASSES, POINT_BUDGET, POINT_COST, SKILLS, SKILL_KEYS, SPECIES, SPELLS, STANDARD_ARRAY, WEAPONS, granted, mod, signed, skillPicks, spellsFor, suggest, type Ability, type Draft, type Sheet } from './rules';
 import { ABILITY_HELP, CLASS_HELP, SKILL_HELP, help, t } from './text';
 import { Button, Feature, Glossary, Term, go, keep, picked, spellText, toast, who } from './ui';
 
@@ -115,7 +115,7 @@ export function Create() {
   const set: Set = next => { keep.set('draft', next); setDraft(next); }, step = (n: number) => set({ ...d, step: n });
   // Only choices change the numbers, so typing a name asks the server nothing.
   const { step: _step, name: _name, bio: _bio, look: _look, ...choices } = d, unfinished = STEPS.some((_, i) => i < LAST && problem(d, i));
-  useEffect(() => { let here = true; if (unfinished) setSheet(null); else preview(d).then(x => here && setSheet(x), () => here && setSheet(null)); return () => { here = false; }; }, [JSON.stringify(choices)]);
+  useEffect(() => { let here = true; if (unfinished) setSheet(null); else api.preview(d).then(x => here && setSheet(x), () => here && setSheet(null)); return () => { here = false; }; }, [JSON.stringify(choices)]);
   // Opening one card closes another above it. Keep the pressed one under the finger.
   useLayoutEffect(() => { const p = pressed.current; pressed.current = null; if (p?.el.isConnected) scrollBy(0, p.el.getBoundingClientRect().top - p.top); }, [d]);
   useLayoutEffect(() => { scrollTo(0, 0); tabs.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, [d.step]);

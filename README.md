@@ -4,19 +4,31 @@ A private D&D-style game for friends and family. Players build heroes, keep a ro
 
 ## Run it
 
-You need Node 22.13 or newer.
-
-    npm install
-    npm run build            # builds the screens into web/dist
     cp .env.example .env     # add your narrator key and an invite code
-    npm start                # http://localhost:3000
+    docker compose up -d --build
 
-Or with Docker:
+The game now answers on http://127.0.0.1:3000, for this computer only. To open it to your friends, install [Caddy](https://caddyserver.com) on the same computer, point a domain at it, and add this to `/etc/caddy/Caddyfile`. Caddy gets the https certificate by itself.
 
-    docker build -t dungeon-night .
-    docker run -d -p 3000:3000 --env-file .env -v dungeon-data:/data dungeon-night
+    your.domain {
+        encode
+        reverse_proxy 127.0.0.1:3000
+    }
 
-Put it behind HTTPS before sharing it (Caddy does this in two lines), then set `SECURE_COOKIES=1` and `TRUST_PROXY=1`. Everything is saved in one file, `data/game.db`. Back that file up.
+Then run `sudo systemctl reload caddy`. To update the game, run `git pull && docker compose up -d --build`. A turn in progress is finished first.
+
+Everything is saved in one SQLite file in the `data` volume. To back it up:
+
+    docker run --rm -v dungeon-night_data:/data -v "$PWD":/backup alpine tar czf /backup/game-backup.tgz /data
+
+### While developing
+
+You need Go 1.27 and Node 22. The Go program contains the built screens, so build them first.
+
+    npm --prefix web ci --ignore-scripts && npm --prefix web run build && npm --prefix web test
+    go test ./...
+    set -a; . ./.env; set +a; go run .
+
+To work on the screens, keep the server running and use `npm --prefix web run dev`, which reloads as you edit.
 
 ## The narrator
 
@@ -30,27 +42,31 @@ Put the key only in `.env` on your server. The start-up log says which narrator 
 
 Measured on SumoPod on 27 December 2026 with `glm-5.3-flash`: about $0.0004 per narrated turn, so around $0.05 for an evening of 120 turns, and usually 5 to 13 seconds per turn. SumoPod charged $0.015 per million tokens in and $0.25 per million out. For cleaner Bahasa Indonesia, change the model to `deepseek-v4.1-flash-1214` ($0.15 in, $0.60 out), which costs several times more but is still cheap. `DAILY_TURNS` caps what each player can use.
 
-To use Claude instead, leave the NARRATOR lines out and set `ANTHROPIC_API_KEY`. The model is Claude Opus 5.6 unless you set `DM_MODEL`; it requires 30-day data retention at Anthropic, and the API's fallback model answers if a safety filter declines a turn. With neither, the game runs with a simple practice narrator that only knows the written adventures.
+Without a narrator the game runs with a simple practice narrator that only knows the written adventures, in English.
 
 ## How it works
 
 | File | What it does |
 |---|---|
-| `public/rules.js` | Races, classes, spells, monsters and character maths |
-| `public/engine.js` | Dice, turns, combat, rest, level-ups. No AI |
-| `public/dm.js` | The narrator's instructions, and the tools it may use to change the game |
-| `public/adventures.js` | The four written adventures, and the format for AI-written ones |
+| `game/rules.json` | Races, classes, spells and monsters. The screens are built with the same file |
+| `game/rules.go` | Making heroes, character maths, level-ups |
+| `game/engine.go` | Dice, turns, combat, rest. No AI |
+| `game/narrator.go`, `narrator.txt` | The narrator's instructions, and the tools it may use to change the game |
+| `game/adventures.json`, `adventures.go` | The four written adventures, and checks for AI-written ones |
+| `server.go` | Accounts and the web API |
+| `room.go` | Live games: one action at a time, sent to every player as it happens |
+| `narrator.go` | Talks to the AI service |
+| `store.go` | The SQLite file |
 | `web/src/*.tsx`, `style.css` | The screens and drawings, in TypeScript with Preact |
-| `web/src/rules.ts` | The only place the screens touch the rules, with their types |
+| `web/src/rules.ts` | The rules data with its types, and suggestions for new heroes |
 | `web/src/text.ts` | Every translation and explanation. Write screens in English with `` t`...` ``, then add the Indonesian here; a test lists what is missing |
 | `web/src/api.ts` | Talks to the server |
-| `server/` | Accounts, saved data, live games, and the AI services |
 
-To work on the screens, run the server, then `npm --prefix web run dev`, which reloads as you edit.
+The AI never rolls dice or edits a character. It asks the engine to, and narrates the result. Events during play are written in the game's own language, English or Bahasa Indonesia.
 
-The AI never rolls dice or edits a character. It asks the engine to, and narrates the result.
+A hero can be on one adventure at a time, so two games never overwrite each other's experience and gold.
 
-`npm test` plays all adventures with every class and checks the server against stand-ins for the AI services.
+`go test ./...` plays every adventure with every class and checks the server with a stand-in for the AI service.
 
 ## Rules and simplifications
 

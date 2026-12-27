@@ -1,13 +1,13 @@
 import * as api from './api';
 import { Portrait } from './art';
-import { ABILITIES, ABILITY_KEYS, BACKGROUNDS, CLASSES, MAX_LEVEL, SKILLS, SKILL_KEYS, SPECIES, SPELLS, XP_FOR, sheet, signed } from './rules';
+import { ABILITIES, ABILITY_KEYS, BACKGROUNDS, CLASSES, MAX_LEVEL, SKILLS, SKILL_KEYS, SPECIES, SPELLS, XP_FOR, signed } from './rules';
 import { t } from './text';
 import { Button, Feature, Glossary, confirm, go, picked, purse, spellText, toHit, useLoad, who } from './ui';
 
 export function HeroSheet({ id }: { id: string }) {
   const heroes = useLoad(api.heroes, id); if (!heroes) return null;
   const h = heroes.find(x => x.id === id); if (!h) { go('home'); return null; }
-  const s = sheet(h), background = BACKGROUNDS[h.background], magic = [...s.cantrips, ...s.spells].map(i => SPELLS[i]);
+  const s = h.sheet, background = BACKGROUNDS[h.background], magic = [...s.cantrips, ...s.spells].map(i => SPELLS[i]);
   const retire = async () => { if (await confirm(t`Retire ${h.name}?`, t`This removes the hero from your roster for good. Adventures already under way keep going.`, t`Retire hero`)) { await api.dropHero(id); go('home'); } };
   return <div class="wrap"><div class="row between"><button class="link" onClick={() => go('home')}>{t`Back to roster`}</button><Button class="link" act={retire}>{t`Retire hero`}</Button></div>
     <div class="sheet"><div class="sticky"><Portrait hero={h} size={260} /><p>{h.level < MAX_LEVEL ? t`${h.xp} of ${XP_FOR[h.level + 1]} XP to level ${h.level + 1}` : t`${h.xp} XP, top level`}</p><p>{purse(h)} {h.victories > 0 && t`Adventures won: ${h.victories}.`}</p></div>

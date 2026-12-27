@@ -1,11 +1,12 @@
-import type { Draft, Hero } from './rules';
+import type { Draft, Hero, Power, Sheet } from './rules';
 
 export type User = { id: string; name: string };
 export type Session = { user: User | null; narrator: 'ai' | 'practice'; needsInvite: boolean };
+export type SavedHero = Hero & { sheet: Sheet };
 export type Tale = { id: string; title: string; tagline: string; theme: string; level: number; length: string; custom: boolean };
 export type GameCard = { code: string; title: string; theme: string; status: Game['status']; place: string; heroes: (Pick<Hero, 'name' | 'species' | 'cls' | 'look'>)[] };
 type Effects = { effects: { id: string }[] };
-export type Seat = Effects & { id: string; player: string; hero: Hero; hp: number; temp: number; slots: number[]; free: Record<string, number>; dead: boolean; inspiration: boolean; armed: boolean };
+export type Seat = Effects & { id: string; player: string; hero: Hero; sheet: Sheet; abilities: Power[]; castable: string[]; hp: number; temp: number; slots: number[]; free: Record<string, number>; dead: boolean; inspiration: boolean; armed: boolean };
 export type Foe = Effects & { id: string; type: string; name: string; hp: number; max: number; fled?: boolean };
 export type Turn = { id: string; action: number; bonus: number; attacks: number; cast: boolean };
 export type Entry = { id: number } & (
@@ -35,8 +36,10 @@ export const me = () => get<Session>('me');
 export const login = (c: Credentials) => post<{ user: User }>('login', c);
 export const signup = (c: Credentials) => post<{ user: User }>('signup', c);
 export const logout = () => post('logout');
-export const heroes = () => get<Hero[]>('heroes');
-export const addHero = (d: Draft) => post<Hero>('heroes', d);
+export const heroes = () => get<SavedHero[]>('heroes');
+export const addHero = (d: Draft) => post<SavedHero>('heroes', d);
+/** The numbers of a hero who is not saved yet. Rejects while choices are unfinished. */
+export const preview = (d: Draft) => post<Sheet>('preview', { ...d, name: d.name || 'x' });
 export const dropHero = (id: string) => call('DELETE', 'heroes/' + enc(id));
 export const adventures = () => get<Tale[]>('adventures');
 export const write = (idea: string, level: number) => post<Tale>('adventures', { idea, level });

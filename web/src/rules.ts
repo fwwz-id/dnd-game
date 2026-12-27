@@ -1,15 +1,14 @@
-// The one door to the game rules. The browser only shows them; the server decides.
-import * as R from '../../public/rules.js';
-import * as E from '../../public/engine.js';
-import type { Game, Seat } from './api';
+// The game rules as the browser needs them: the data, and help with choosing.
+// Every sheet, roll and hero comes from the server.
+import R from '../../game/rules.json';
 
 export type Ability = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
 type Scores = Record<Ability, number>;
 type Lineage = { name: string; note?: string; breath?: string; cantrips?: string[]; extraSkills?: number };
-type Species = { name: string; blurb: string; traits: string[]; lineageLabel?: string; lineages?: Record<string, Lineage> };
-type Class = { name: string; blurb: string; prime: Ability[]; skills: string[]; weapons: string[]; items?: string[]; cast?: Ability; cantrips?: number; spells?: number; features: Record<string, string[]> };
-type Background = { name: string; blurb: string; abilities: Ability[]; skills: string[]; castWith?: Ability; feat: string };
-export type Spell = { name: string; level: number; kind: string; text: string; type?: string; dmg?: string; bonus?: boolean; party?: boolean; self?: boolean; effect?: string };
+type Species = { name: string; blurb: string; traits: string[]; lineageLabel?: string; lineages?: Record<string, Lineage>; extraSkills?: number; extraSkillFrom?: string[] };
+type Class = { name: string; blurb: string; prime: Ability[]; pick: number; skills: string[]; weapons: string[]; items?: string[]; cast?: Ability; cantrips?: number; spells?: number; features: Record<string, string[]> };
+type Background = { name: string; blurb: string; abilities: Ability[]; skills: string[]; cantrips?: string[]; free?: Record<string, number>; castWith?: Ability; feat: string };
+export type Spell = { name: string; level: number; classes: string[]; kind: string; text: string; type?: string; dmg?: string; bonus?: boolean; party?: boolean; self?: boolean; effect?: string };
 export type Attack = { id: string; name: string; hit: number; dmg: string; bonus: number; type: string };
 export type Power = { id: string; name: string; cost: 'free' | 'bonus' | 'action'; left: number; note: string };
 export type Draft = { step: number; species: string; lineage: string | null; cls: string; background: string; look: number; name: string; bio: string; method: 'array' | 'points'; base: Scores; bonus: Partial<Scores>; skills: string[]; cantrips: string[]; spells: string[] };
@@ -18,29 +17,41 @@ export type Sheet = { hpMax: number; ac: number; init: number; spellDC: number; 
 type Build = Pick<Draft, 'species' | 'lineage' | 'cls' | 'background'>;
 type Suggestion = Pick<Draft, 'base' | 'bonus' | 'skills' | 'cantrips' | 'spells'>;
 
-export const SPECIES = R.SPECIES as unknown as Record<string, Species>;
+export const SPECIES: Record<string, Species> = R.SPECIES;
 export const CLASSES = R.CLASSES as unknown as Record<string, Class>;
 export const BACKGROUNDS = R.BACKGROUNDS as unknown as Record<string, Background>;
-export const SPELLS = R.SPELLS as unknown as Record<string, Spell>;
+export const SPELLS: Record<string, Spell> = R.SPELLS;
 export const SKILLS = R.SKILLS as unknown as Record<string, [name: string, ability: Ability]>;
-export const WEAPONS = R.WEAPONS as Record<string, { name: string }>;
-export const MONSTERS = R.MONSTERS as Record<string, { kind: string }>;
-export const ABILITIES = R.ABILITIES as Record<Ability, string>;
-export const ABILITY_KEYS = R.ABILITY_KEYS as Ability[];
-export const POINT_COST = R.POINT_COST as Record<number, number>;
-export const { SKILL_KEYS, STANDARD_ARRAY, POINT_BUDGET, XP_FOR, MAX_LEVEL } = R;
+export const WEAPONS: Record<string, { name: string }> = R.WEAPONS;
+export const MONSTERS: Record<string, { kind: string }> = R.MONSTERS;
+export const POINT_COST: Record<number, number> = R.POINT_COST;
+export const { ABILITIES, STANDARD_ARRAY, POINT_BUDGET, XP_FOR, MAX_LEVEL } = R;
+export const ABILITY_KEYS = Object.keys(ABILITIES) as Ability[], SKILL_KEYS = Object.keys(SKILLS);
 
-export const mod: (score: number) => number = R.mod;
-export const signed: (n: number) => string = R.signed;
-export const suggest = R.suggest as (b: Build) => Suggestion;
-export const granted = R.granted as (b: Build) => string[];
-export const spellsFor: (cls: string, level: number) => string[] = R.spellsFor;
-export const skillPicks = R.skillPicks as (b: Build) => { cls: number; extra: number; extraFrom: string[] };
+export const mod = (score: number) => Math.floor((score - 10) / 2);
+export const signed = (n: number) => (n >= 0 ? '+' : '−') + Math.abs(n);
+export const spellsFor = (cls: string, level: number) => Object.keys(SPELLS).filter(id => SPELLS[id].level === level && SPELLS[id].classes.includes(cls));
+const lineageOf = (b: Build) => SPECIES[b.species].lineages?.[b.lineage ?? ''];
 
-export const sheet = R.sheet as unknown as (h: Hero) => Sheet;
-/** The numbers of a hero who is not saved yet. Rejects while choices are unfinished. */
-export const preview = async (d: Draft): Promise<Sheet> => sheet(R.buildHero({ ...d, name: d.name || 'x' }) as unknown as Hero);
-export const seatSheet = E.seatSheet as unknown as (s: Seat) => Sheet;
-export const abilities = E.abilities as unknown as (g: Game, s: Seat) => Power[];
-export const canCast: (s: Seat, spell: string) => boolean = E.canCast;
-export const isTurn: (g: Game, s: Seat) => boolean = E.isTurn;
+/** How many skills this combination may pick on top of the background's two. */
+export function skillPicks(b: Build) {
+  const s = SPECIES[b.species];
+  return { cls: CLASSES[b.cls].pick, extra: (s.extraSkills || 0) + (lineageOf(b)?.extraSkills || 0), extraFrom: s.extraSkillFrom || SKILL_KEYS };
+}
+
+/** Magic that comes with the lineage or background, so nobody spends a choice on it. */
+export const granted = (b: Build) => [...(lineageOf(b)?.cantrips || []), ...(BACKGROUNDS[b.background].cantrips || []), ...Object.keys(BACKGROUNDS[b.background].free || {})];
+
+/** Sensible defaults for a class, used by the "Pick for me" buttons. */
+export function suggest(b: Build): Suggestion {
+  const c = CLASSES[b.cls], bg = BACKGROUNDS[b.background], rank = (k: Ability) => c.prime.indexOf(k), skills: string[] = [];
+  const [first, second] = [...bg.abilities].sort((x, y) => rank(x) - rank(y));
+  const base = Object.fromEntries(c.prime.map((k, i) => [k, STANDARD_ARRAY[i]])) as Scores;
+  const bonus = Object.fromEntries(ABILITY_KEYS.map(k => [k, k === first ? 2 : k === second ? 1 : 0])) as Scores;
+  const picks = skillPicks(b), score = (s: string) => rank(SKILLS[s][1]) - (['perception', 'stealth', 'persuasion', 'athletics', 'investigation'].includes(s) ? 1.5 : 0);
+  const take = (from: string[], n: number) => { skills.push(...from.filter(s => !bg.skills.includes(s) && !skills.includes(s)).sort((x, y) => score(x) - score(y)).slice(0, n)); };
+  take(c.skills, picks.cls); take(picks.extraFrom, picks.extra);
+  const order: Record<string, number> = { control: 1, save: 1, ward: 2, story: 3 }, useful = (id: string) => order[SPELLS[id].kind] || 0, known = granted(b);
+  const best = (level: number, n = 0) => spellsFor(b.cls, level).sort((x, y) => +known.includes(x) - +known.includes(y) || useful(x) - useful(y)).slice(0, n);
+  return { base, bonus, skills, cantrips: best(0, c.cantrips), spells: best(1, c.spells) };
+}
