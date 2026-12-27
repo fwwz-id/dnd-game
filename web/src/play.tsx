@@ -108,7 +108,7 @@ export function Play({ code, user }: { code: string; user: api.User }) {
   };
   const copy = async () => { await navigator.clipboard?.writeText(code).catch(() => {}); toast(t`Friends can join with the code ${code}.`); };
   const options = async () => {
-    const shared = g.seats.length > 1, choice = await menu(t(g.title), [['copy', t`Invite friends`, t`They join with code ${code}`], ['leave', t`Leave this adventure`, shared ? t`The party goes on without you` : t`Deletes this story. Your hero is kept`]]);
+    const shared = g.seats.length > 1, choice = await menu(g.title, [['copy', t`Invite friends`, t`They join with code ${code}`], ['leave', t`Leave this adventure`, shared ? t`The party goes on without you` : t`Deletes this story. Your hero is kept`]]);
     if (choice === 'copy') await copy();
     if (choice === 'leave' && await confirm(t`Leave this adventure?`, `${shared ? t`Your friends keep playing.` : t`This story will be deleted.`} ${t`Your hero keeps all experience, gold and items.`}`, t`Leave`)) { await api.leave(code); go('home'); }
   };
@@ -116,7 +116,7 @@ export function Play({ code, user }: { code: string; user: api.User }) {
   const retry = g.stuck && !g.busy && <Button class="on" act={() => send({ type: 'retry' })}>{t`Ask the narrator again`}</Button>;
   const inspiration = me.inspiration && <Button class={me.armed ? 'on' : ''} disabled={g.busy} act={() => send({ type: 'inspiration' })}>{me.armed ? t`Inspiration ready` : t`Use inspiration`}</Button>;
   return <div class="play" data-tab={tab}>
-    <header class="bar"><button aria-label={t`Leave the table and go back`} onClick={() => go('home')}>{t`Back`}</button><h1>{t(g.title)}</h1><Button class="code" title={t`Copy the join code`} act={copy}>{code}</Button><Button act={options}>{t`Menu`}</Button></header>
+    <header class="bar"><button aria-label={t`Leave the table and go back`} onClick={() => go('home')}>{t`Back`}</button><h1>{g.title}</h1><Button class="code" title={t`Copy the join code`} act={copy}>{code}</Button><Button act={options}>{t`Menu`}</Button></header>
     <nav class="tabs">{[['story', t`Story`], ['map', t`Map`], ['hero', t`Party`]].map(([k, name]) => <button key={k} aria-pressed={k === tab} onClick={() => setTab(k)}>{name}</button>)}</nav>
     <Log g={g} live={live} shown={tab === 'story'} />
     <aside class="side"><div class="only-map"><MapView g={g} canMove={!g.busy && !g.combat && playing && me.hp > 0} onMove={place => { setTab('story'); send({ type: 'move', place }).catch(fail); }} /><p class="pack">{t(g.adventure.goal)}</p></div><div class="only-hero"><Party g={g} me={me} /></div></aside>
