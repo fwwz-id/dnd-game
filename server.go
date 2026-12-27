@@ -574,10 +574,6 @@ func (a *app) routes(static fs.FS) http.Handler {
 	})
 
 	/* ---------- files ---------- */
-	mux.HandleFunc("GET /rules.json", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(game.RulesJSON)
-	})
 	mux.Handle("GET /", http.FileServerFS(static))
 
 	version := strconv.Quote(strconv.FormatInt(time.Now().Unix(), 36))

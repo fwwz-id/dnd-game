@@ -13,10 +13,10 @@ import (
 	"strings"
 )
 
-// RulesJSON is the one copy of the rules data. The browser reads the same file.
+// The one copy of the rules data. The screens are built with the same file.
 //
 //go:embed rules.json
-var RulesJSON []byte
+var rulesJSON []byte
 
 type Lineage struct {
 	Name        string   `json:"name"`
@@ -172,7 +172,7 @@ var rules struct {
 var skillKeys, spellKeys, monsterKeys []string
 
 func init() {
-	if err := json.Unmarshal(RulesJSON, &rules); err != nil {
+	if err := json.Unmarshal(rulesJSON, &rules); err != nil {
 		panic(err)
 	}
 	skillKeys = slices.Sorted(maps.Keys(rules.Skills))

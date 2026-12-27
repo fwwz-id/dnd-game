@@ -22,10 +22,13 @@ Everything is saved in one SQLite file in the `data` volume. To back it up:
 
 ### While developing
 
-You need Go 1.27.
+You need Go 1.27 and Node 22. The Go program contains the built screens, so build them first.
 
+    npm --prefix web ci --ignore-scripts && npm --prefix web run build && npm --prefix web test
     go test ./...
     set -a; . ./.env; set +a; go run .
+
+To work on the screens, keep the server running and use `npm --prefix web run dev`, which reloads as you edit.
 
 ## The narrator
 
@@ -45,7 +48,7 @@ Without a narrator the game runs with a simple practice narrator that only knows
 
 | File | What it does |
 |---|---|
-| `game/rules.json` | Races, classes, spells and monsters. The browser reads the same file |
+| `game/rules.json` | Races, classes, spells and monsters. The screens are built with the same file |
 | `game/rules.go` | Making heroes, character maths, level-ups |
 | `game/engine.go` | Dice, turns, combat, rest. No AI |
 | `game/narrator.go`, `narrator.txt` | The narrator's instructions, and the tools it may use to change the game |
@@ -54,7 +57,10 @@ Without a narrator the game runs with a simple practice narrator that only knows
 | `room.go` | Live games: one action at a time, sent to every player as it happens |
 | `narrator.go` | Talks to the AI service |
 | `store.go` | The SQLite file |
-| `public/` | The screens |
+| `web/src/*.tsx`, `style.css` | The screens and drawings, in TypeScript with Preact |
+| `web/src/rules.ts` | The rules data with its types, and suggestions for new heroes |
+| `web/src/text.ts` | Every translation and explanation. Write screens in English with `` t`...` ``, then add the Indonesian here; a test lists what is missing |
+| `web/src/api.ts` | Talks to the server |
 
 The AI never rolls dice or edits a character. It asks the engine to, and narrates the result. Events during play are written in the game's own language, English or Bahasa Indonesia.
 

@@ -364,7 +364,7 @@ func TestNarratorService(t *testing.T) {
 
 func TestFiles(t *testing.T) {
 	server, _, _ := setup(t)
-	for path, want := range map[string]int{"/": 200, "/rules.json": 200, "/..%2fgo.mod": 404, "/api/nothing": 404} {
+	for path, want := range map[string]int{"/": 200, "/..%2fgo.mod": 404, "/api/nothing": 404} {
 		res, err := http.Get(server.URL + path)
 		if err != nil || res.StatusCode != want {
 			t.Errorf("%s: %v %v", path, res.StatusCode, err)

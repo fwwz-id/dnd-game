@@ -4,20 +4,23 @@
 
 export const LANGS = ['Bahasa Indonesia', 'English'];
 export let lang = LANGS[0];
-export const setLang = l => { lang = LANGS.includes(l) ? l : LANGS[0]; };
+export type Pair = [english: string, indonesian: string];
+type Help = Record<string, Pair>;
+export const setLang = (l?: string | null) => { lang = l && LANGS.includes(l) ? l : LANGS[0]; };
 
 /** t`Level ${n}` looks up "Level {0}"; t(text) looks up a sentence that came from the rules or the server. */
-export function t(s, ...values) {
-  let key = s;
-  if (s.raw) key = s.reduce((a, part, i) => `${a}{${i - 1}}${part}`);
+export function t(s: string | TemplateStringsArray, ...values: (string | number)[]): string {
+  let key: string;
+  if (typeof s !== 'string') key = s.reduce((a, part, i) => `${a}{${i - 1}}${part}`);
   // "Heal 1d10+3" is found under "Heal {0}d{1}+{2}".
-  else if (!Object.hasOwn(ID, s)) key = String(s).replace(/\d+/g, n => `{${values.push(n) - 1}}`);
+  else if (Object.hasOwn(ID, s)) key = s;
+  else key = s.replace(/\d+/g, n => `{${values.push(n) - 1}}`);
   const found = lang !== 'English' && Object.hasOwn(ID, key) ? ID[key] : key;
-  return found.replace(/\{(\d+)\}/g, (_, i) => values[i]);
+  return found.replace(/\{(\d+)\}/g, (_, i) => String(values[i]));
 }
-export const help = pair => pair[lang === 'English' ? 0 : 1];
+export const help = (pair: Pair) => pair[lang === 'English' ? 0 : 1];
 
-export const ABILITY_HELP = {
+export const ABILITY_HELP: Help = {
   str: ['How strong your body is. Lift, push, climb, and hit hard with swords, axes and maces.', 'Seberapa kuat tubuhmu. Untuk mengangkat, mendorong, memanjat, dan memukul keras dengan pedang, kapak, atau gada.'],
   dex: ['How quick and nimble you are. Dodge, sneak, shoot a bow, and act earlier in a fight.', 'Seberapa cepat dan lincah gerakmu. Untuk menghindar, mengendap-endap, memanah, dan bergerak lebih dulu saat bertarung.'],
   con: ['How tough you are. It gives you more hit points, so you last longer. Useful to everyone.', 'Seberapa tahan banting tubuhmu. Menambah nyawa (HP) sehingga kamu tidak cepat tumbang. Berguna untuk semua kelas.'],
@@ -25,7 +28,7 @@ export const ABILITY_HELP = {
   wis: ['How well you notice and judge. Spot danger, read people, track animals. Powers the magic of Clerics, Druids and Rangers.', 'Seberapa peka nalurimu. Untuk menyadari bahaya, membaca niat orang, dan melacak jejak. Sumber sihir Cleric, Druid, dan Ranger.'],
   cha: ['How strongly you affect people. Persuade, lie, scare, perform. Powers the magic of Bards, Paladins, Sorcerers and Warlocks.', 'Seberapa kuat pengaruhmu pada orang lain. Untuk membujuk, berbohong, menakuti, dan menghibur. Sumber sihir Bard, Paladin, Sorcerer, dan Warlock.'],
 };
-export const SKILL_HELP = {
+export const SKILL_HELP: Help = {
   acrobatics: ['Keep your balance, tumble and land on your feet.', 'Menjaga keseimbangan, berguling, dan mendarat dengan mulus.'],
   animal: ['Calm, ride or understand animals.', 'Menenangkan, menunggangi, atau memahami hewan.'],
   arcana: ['Know about magic, spells and magical creatures.', 'Tahu soal sihir, mantra, dan makhluk gaib.'],
@@ -45,7 +48,7 @@ export const SKILL_HELP = {
   stealth: ['Hide and move without being heard.', 'Bersembunyi dan bergerak tanpa suara.'],
   survival: ['Follow tracks, find food and avoid getting lost.', 'Mengikuti jejak, mencari makanan, dan tidak tersesat.'],
 };
-export const CLASS_HELP = {
+export const CLASS_HELP: Help = {
   barbarian: ['You charge in, hit hard and take the blows. Easy for a first game.', 'Kamu maju paling depan, memukul keras, dan kuat menahan serangan. Mudah untuk pemula.'],
   bard: ['You help friends, heal a little and talk your way through trouble. Many choices, so better with some practice.', 'Kamu membantu teman, sedikit menyembuhkan, dan jago bicara. Banyak pilihan, lebih enak kalau sudah terbiasa.'],
   cleric: ['You heal the party and can still stand in front. Every group is glad to have one.', 'Kamu menyembuhkan tim dan tetap kuat di garis depan. Selalu dibutuhkan di setiap tim.'],
@@ -59,7 +62,7 @@ export const CLASS_HELP = {
   warlock: ['You got your magic from a bargain with a strange power. Few spells, but they come back quickly.', 'Sihirmu berasal dari perjanjian dengan sosok misterius. Mantranya sedikit, tapi cepat pulih.'],
   wizard: ['You learned magic from books. The widest choice of spells, but you are fragile. Better with some practice.', 'Kamu belajar sihir dari buku. Pilihan mantra paling banyak, tapi tubuhmu lemah. Lebih enak kalau sudah terbiasa.'],
 };
-export const FEATURE_HELP = {
+export const FEATURE_HELP: Help = {
   'Rage': ['Get angry in a fight: hit harder and take half damage from weapons.', 'Mengamuk saat bertarung: pukulan lebih keras dan kerusakan dari senjata berkurang setengah.'],
   'Unarmored Defense': ['You are hard to hit even without armor.', 'Kamu tetap sulit dikenai walau tanpa zirah.'],
   'Weapon Mastery': ['Some of your weapons have a bonus effect, such as throwing the foe off balance.', 'Beberapa senjatamu punya efek tambahan, misalnya membuat musuh goyah.'],
@@ -89,7 +92,7 @@ export const FEATURE_HELP = {
   'Magic Initiate (Cleric)': ['You also know a little holy magic, including one healing spell.', 'Kamu juga menguasai sedikit sihir suci, termasuk satu mantra penyembuh.'],
   'Magic Initiate (Wizard)': ['You also know a little wizard magic, including one attack that never misses.', 'Kamu juga menguasai sedikit sihir Wizard, termasuk satu serangan yang tidak pernah meleset.'],
 };
-export const TERMS = [
+export const TERMS: [name: Pair, meaning: Pair][] = [
   [['Dice', 'Dadu'], ['d20 is a die with 20 sides. 2d6 means roll two six-sided dice and add them. The game rolls for you.', 'd20 adalah dadu 20 sisi. 2d6 berarti lempar dua dadu enam sisi lalu jumlahkan. Game yang melempar dadunya untukmu.']],
   [['Bonus, such as +2', 'Bonus, misalnya +2'], ['Added to a d20 roll. If the total reaches the target number, you succeed. Bigger is better.', 'Ditambahkan ke lemparan d20. Kalau jumlahnya mencapai angka target, kamu berhasil. Makin besar makin bagus.']],
   [['Hit points (HP)', 'Nyawa (HP)'], ['How much damage you can take before you fall.', 'Seberapa banyak kerusakan yang bisa kamu tahan sebelum tumbang.']],
@@ -99,14 +102,14 @@ export const TERMS = [
   [['Spell DC', 'Kekuatan mantra (DC)'], ['The number foes must reach to resist your spells.', 'Angka yang harus dicapai musuh untuk menahan mantramu.']],
   [['Advantage', 'Keuntungan (advantage)'], ['Roll two d20 and use the better one. Disadvantage uses the worse one.', 'Lempar dua d20 dan pakai yang lebih tinggi. Kerugian (disadvantage) memakai yang lebih rendah.']],
 ];
-export const STATES = {
+export const STATES: Help = {
   bless: ['blessed', 'diberkati'], faith: ['shielded', 'terlindungi'], magearmor: ['mage armor', 'zirah sihir'], rage: ['raging', 'mengamuk'], dodge: ['dodging', 'menghindar'], hidden: ['hidden', 'bersembunyi'],
   poisoned: ['poisoned', 'keracunan'], restrained: ['restrained', 'terjerat'], prone: ['prone', 'terjatuh'], asleep: ['asleep', 'tertidur'], paralyzed: ['paralyzed', 'lumpuh'], stunned: ['stunned', 'terpaku'],
   outlined: ['outlined', 'bercahaya'], marked: ['marked', 'ditandai'], heroism: ['heroic', 'penuh keberanian'], aid: ['aided', 'diperkuat'], reckless: ['reckless', 'nekat'], sorcery: ['surging', 'sihir meluap'],
   exposed: ['exposed', 'terbuka'], vexed: ['off guard', 'lengah'], sapped: ['rattled', 'goyah'],
 };
 
-const ID = {
+const ID: Record<string, string> = {
   // Home and sign-in
   '{0} {1}': '{1} {0}', 'Level {0} {1}': '{1} level {0}', 'Cancel': 'Batal', 'Back': 'Kembali', 'Sign out {0}': 'Keluar ({0})',
   'Pick a hero, pick a story, and roll.': 'Pilih pahlawan, pilih cerita, lalu lempar dadu.',
@@ -141,6 +144,7 @@ const ID = {
   // Playing
   'Leave the table and go back': 'Keluar dan kembali', 'Copy the join code': 'Salin kode gabung', 'Menu': 'Menu', 'Story': 'Cerita', 'Map': 'Peta', 'Party': 'Tim', 'What do you do?': 'Apa yang kamu lakukan?', 'Do it': 'Lakukan', 'Or try something clever': 'Atau coba cara lain yang cerdik',
   'That game is not available to you.': 'Kamu tidak punya akses ke permainan itu.', 'Back at the table.': 'Tersambung lagi.', 'advantage': 'keuntungan', 'disadvantage': 'kerugian', 'Critical hit': 'Serangan kritis', 'Hit': 'Kena', 'Miss': 'Meleset', '{0} damage': 'kerusakan {0}', 'against {0}': 'melawan {0}', 'Success': 'Berhasil', 'Failure': 'Gagal', 'The narrator is thinking': 'Narator sedang berpikir',
+  'Unknown': 'Belum diketahui', 'You are at {0}': 'Kamu di {0}', 'Travel to {0}': 'Pergi ke {0}',
   'Out of this adventure': 'Gugur dari petualangan ini', '{0} of {1} HP': 'Nyawa {0} dari {1}', '{0}’s pack': 'Tas {0}', 'Spell slots': 'Jatah mantra', 'level {0}, {1} of {2}': 'level {0}, {1} dari {2}', 'Best skills': 'Keahlian terbaik',
   'Victory!': 'Menang!', 'The story ends': 'Cerita berakhir', 'Choose another adventure': 'Pilih petualangan lain', 'Inspiration ready': 'Inspirasi siap', 'Use inspiration': 'Pakai inspirasi', 'Ask the narrator again': 'Tanya narator lagi', 'The narrator is speaking…': 'Narator sedang bercerita…', 'Heal and rest': 'Pulihkan dan istirahat', 'Cast a spell': 'Pakai mantra',
   'You are down.': 'Kamu tumbang.', 'Death saves roll on your turn.': 'Dadu penentu hidup dilempar di giliranmu.', 'Your turn': 'Giliranmu', 'Waiting for {0}': 'Menunggu {0}', 'the foes': 'musuh', 'Action': 'Aksi', 'Bonus action': 'Aksi bonus', 'Skip their turn': 'Lewati gilirannya',
@@ -148,7 +152,7 @@ const ID = {
   'Friends can join with the code {0}.': 'Teman bisa bergabung dengan kode {0}.', 'For whom?': 'Untuk siapa?', 'Short rest': 'Istirahat singkat', 'An hour. Some HP back.': 'Satu jam. Sebagian nyawa pulih.', 'Long rest': 'Istirahat panjang', 'A night. Everything back.': 'Semalam. Semuanya pulih.',
   'Cast {0}': 'Pakai {0}', 'What for?': 'Untuk apa?', 'Cast': 'Pakai', 'Invite friends': 'Ajak teman', 'They join with code {0}': 'Mereka bergabung dengan kode {0}', 'Leave this adventure': 'Tinggalkan petualangan', 'The party goes on without you': 'Tim lanjut tanpamu', 'Deletes this story. Your hero is kept': 'Cerita ini dihapus. Pahlawanmu tetap ada', 'Leave this adventure?': 'Tinggalkan petualangan ini?', 'Your friends keep playing.': 'Teman-temanmu tetap bermain.', 'This story will be deleted.': 'Cerita ini akan dihapus.', 'Your hero keeps all experience, gold and items.': 'Pahlawanmu tetap menyimpan semua pengalaman, emas, dan barang.', 'Leave': 'Tinggalkan',
   'Look around carefully': 'Lihat sekeliling dengan teliti', 'Talk to whoever is here': 'Bicara dengan siapa pun di sini', 'Search for anything useful': 'Cari sesuatu yang berguna',
-  'Heroes are saved in this browser only.': 'Pahlawan hanya tersimpan di browser ini.', 'Cannot reach the server. Check your connection.': 'Server tidak bisa dihubungi. Periksa koneksimu.', 'Something went wrong.': 'Terjadi kesalahan.',
+  'Cannot reach the server. Check your connection.': 'Server tidak bisa dihubungi. Periksa koneksimu.', 'Something went wrong.': 'Terjadi kesalahan.',
   // Rules: abilities, skills, races
   'Strength': 'Kekuatan', 'Dexterity': 'Kelincahan', 'Constitution': 'Ketahanan', 'Intelligence': 'Kecerdasan', 'Wisdom': 'Kebijaksanaan', 'Charisma': 'Karisma',
   'Strength save': 'Bertahan dengan Kekuatan', 'Dexterity save': 'Bertahan dengan Kelincahan', 'Constitution save': 'Bertahan dengan Ketahanan', 'Intelligence save': 'Bertahan dengan Kecerdasan', 'Wisdom save': 'Bertahan dengan Kebijaksanaan', 'Charisma save': 'Bertahan dengan Karisma',
@@ -182,4 +186,4 @@ const ID = {
   'No game with that code.': 'Tidak ada permainan dengan kode itu.', 'The narrator is speaking. One moment.': 'Narator sedang bercerita. Sebentar.', 'The narrator is speaking. Try again in a moment.': 'Narator sedang bercerita. Coba lagi sebentar.', 'The narrator lost the thread. Tap “Ask the narrator again”.': 'Narator kehilangan alur. Ketuk “Tanya narator lagi”.', 'The narrator lost the thread. Nothing you did is lost.': 'Narator kehilangan alur. Permainanmu tetap aman.', 'You have reached today’s narration limit.': 'Batas narasi hari ini sudah habis.', 'Too many tries. Wait ten minutes.': 'Terlalu banyak percobaan. Tunggu sepuluh menit.', 'That invite code is not right. Ask whoever runs this server.': 'Kode undangan salah. Tanyakan ke pengelola server.', 'Pick a player name of {0} to {1} letters or numbers.': 'Nama pemain harus {0} sampai {1} huruf atau angka.', 'Use a password of at least {0} characters.': 'Kata sandi minimal {0} karakter.', 'That player name is taken.': 'Nama pemain itu sudah dipakai.', 'Wrong player name or password.': 'Nama pemain atau kata sandi salah.', 'Please sign in.': 'Silakan masuk dulu.', 'Your roster is full. Retire a hero first.': 'Daftar pahlawanmu penuh. Pensiunkan satu dulu.', 'Writing new adventures needs the AI narrator. Set one up on the server.': 'Menulis petualangan baru butuh narator AI. Atur dulu di server.', 'That is enough new adventures for today.': 'Batas petualangan baru hari ini sudah habis.', 'That adventure has ended.': 'Petualangan itu sudah selesai.', 'That party is full.': 'Tim itu sudah penuh.', 'They are in the middle of a fight. Join when it is over.': 'Mereka sedang bertarung. Bergabunglah setelah selesai.',
   'No Heroic Inspiration right now.': 'Kamu belum punya Inspirasi.', 'No healing potions left.': 'Ramuan penyembuh habis.', 'No resting in the middle of a fight.': 'Tidak bisa istirahat saat bertarung.', 'No spell slots left to smite.': 'Jatah mantra untuk Divine Smite habis.', 'Only one spell slot per turn.': 'Hanya satu jatah mantra per giliran.', 'Save that for a fight.': 'Simpan itu untuk pertarungan.', 'The party has rested enough. Press on, or take a long rest.': 'Tim sudah cukup beristirahat. Lanjutkan, atau ambil istirahat panjang.', 'There is no time for another long rest in this adventure.': 'Tidak ada waktu lagi untuk istirahat panjang di petualangan ini.', 'There is nothing to attack. Tell the narrator what you do instead.': 'Tidak ada yang bisa diserang. Ceritakan ke narator apa yang kamu lakukan.', 'They are already at full health.': 'Nyawanya sudah penuh.', 'Wait for your turn.': 'Tunggu giliranmu.', 'You cannot leave in the middle of a fight.': 'Kamu tidak bisa pergi saat bertarung.', 'You cannot use that now.': 'Kamu tidak bisa memakai itu sekarang.', 'You have used your action.': 'Aksimu sudah terpakai.', 'You have used your bonus action.': 'Aksi bonusmu sudah terpakai.', 'This adventure is over.': 'Petualangan ini sudah selesai.',
 };
-export const translated = key => Object.hasOwn(ID, key);
+export const translated = (key: string) => Object.hasOwn(ID, key);

@@ -113,6 +113,7 @@ func (a *app) act(r *room, u user, seat *game.Seat, act game.Action) (err error)
 
 // later plays an opening scene without making the player wait for it.
 func (a *app) later(r *room, u user, seat *game.Seat, kind string) {
+	r.publish(false) // before the reply, so no phone sees an idle table in between
 	a.turns.Go(func() {
 		if err := a.act(r, u, seat, game.Action{Type: kind}); err != nil {
 			log.Printf("%s: %s: %v", r.game.Code, kind, err)

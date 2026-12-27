@@ -15,8 +15,10 @@ import (
 	"time"
 )
 
-//go:embed public
-var public embed.FS
+// The screens. Build them first: npm --prefix web ci && npm --prefix web run build
+//
+//go:embed web/dist
+var web embed.FS
 
 func main() {
 	store, err := openStore(cmp.Or(os.Getenv("DB_FILE"), "data/game.db"))
@@ -40,7 +42,7 @@ func main() {
 		log.Fatal("DAILY_TURNS must be a number")
 	}
 
-	files, err := fs.Sub(public, "public")
+	files, err := fs.Sub(web, "web/dist")
 	if err != nil {
 		log.Fatal(err)
 	}
