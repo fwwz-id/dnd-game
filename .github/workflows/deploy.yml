@@ -1,0 +1,29 @@
+name: Deploy
+on:
+  push:
+    branches: [main] # never on pull requests: this repo is public
+permissions:
+  contents: read
+concurrency: deploy
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod }
+      - run: npm --prefix web ci --ignore-scripts && npm --prefix web run build && npm --prefix web test
+      - run: go vet ./... && go test ./...
+      # This key can only do one thing on the server: update its copy of main and run deploy.sh.
+      - run: |
+          umask 077
+          echo "$KEY" > "$RUNNER_TEMP/key"
+          echo "$KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          ssh -i "$RUNNER_TEMP/key" -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o ServerAliveInterval=30 "$TARGET"
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.DEPLOY_TARGET }}
