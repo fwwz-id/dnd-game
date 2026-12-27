@@ -152,10 +152,8 @@ func (g *Game) userPrompt(now string) string {
 	}
 	if c := g.Combat; c != nil {
 		next := "nobody"
-		for _, s := range g.Seats {
-			if g.isTurn(s) {
-				next = s.Hero.Name
-			}
+		if s := g.Acting(); s != nil {
+			next = s.Hero.Name
 		}
 		fmt.Fprintf(b, "Fight, round %d. Next to act: %s. Foes:\n", c.Round, next)
 		for _, f := range c.Foes {
@@ -172,6 +170,9 @@ func (g *Game) userPrompt(now string) string {
 		}
 	} else {
 		b.WriteString("No fight is going on.\n")
+		if s := g.Acting(); s != nil {
+			fmt.Fprintf(b, "The players take turns. Next to act: %s. End with something for %s to react to, and write the OPTIONS for them.\n", s.Hero.Name, s.Hero.Name)
+		}
 	}
 	if g.Status != "playing" {
 		fmt.Fprintf(b, "The adventure is over: %s.\n", g.Status)
@@ -495,8 +496,12 @@ func (g *Game) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, on
 		return bad("This adventure is over.")
 	}
 	who, now, improvised := s.Hero.Name, "", false
+	g.roller = s
 	act.Text = cut(noTags.Replace(act.Text), 600)
 	opening := "Open the adventure. Set the scene at the starting place, using this opening as your base and weaving in the heroes: " + g.Adventure.Intro
+	if (act.Type == "move" || act.Type == "rest") && g.Combat == nil && !g.isTurn(s) {
+		return bad("Wait for your turn.")
+	}
 	switch act.Type {
 	case "begin":
 		now = opening
@@ -513,6 +518,7 @@ func (g *Game) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, on
 		if err != nil {
 			return err
 		}
+		g.pass()
 		visit := "again"
 		if first {
 			visit = "for the first time"
@@ -522,15 +528,16 @@ func (g *Game) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, on
 		if err := g.rest(act.Kind == "long"); err != nil {
 			return err
 		}
+		g.pass()
 		now = "Narrate the rest briefly. Something small may happen, but do not undo its benefits."
 	case "say":
 		switch {
 		case act.Text == "":
 			return bad("Say or do something first.")
-		case g.Combat != nil && !g.isTurn(s):
-			return bad("Wait for your turn.")
 		case s.HP <= 0:
 			return bad("%s is unconscious.", who)
+		case !g.isTurn(s):
+			return bad("Wait for your turn.")
 		}
 		g.log(Entry{T: "say", Who: who, Text: act.Text})
 		improvised = g.Combat != nil
@@ -539,6 +546,7 @@ func (g *Game) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, on
 			now += "This is an improvised action in the fight. Resolve it with tools, call finish_turn, then narrate."
 		} else {
 			now += "Respond to this action."
+			g.pass()
 		}
 	default:
 		ended, story, err := g.heroAct(s, act)
@@ -554,6 +562,8 @@ func (g *Game) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, on
 			}
 			if improvised {
 				now += " Then call finish_turn and narrate."
+			} else {
+				g.pass()
 			}
 		case !ended:
 			return nil // the hero can still do more, so there is nothing to tell yet
@@ -714,6 +724,7 @@ type seatView struct {
 type placeView struct {
 	ID    string   `json:"id"`
 	Name  string   `json:"name"` // empty until the party has heard of it
+	Scene string   `json:"scene"`
 	X     Num      `json:"x"`
 	Y     Num      `json:"y"`
 	Links []string `json:"links"`
@@ -731,12 +742,16 @@ func (g *Game) View() []byte {
 		*Game
 		Adventure adventureView `json:"adventure"`
 		Seats     []seatView    `json:"seats"`
+		Turn      *Turn         `json:"turn"`            // outside fights
 		Notes     struct{}      `json:"notes,omitempty"` // hides Game.Notes
 	}{Game: g, Adventure: adventureView{Theme: g.Adventure.Theme, Goal: g.Adventure.Goal}}
+	if s := g.Acting(); s != nil && g.Combat == nil {
+		v.Turn = &Turn{ID: s.ID, Action: 1}
+	}
 	for _, p := range g.Adventure.Places {
 		pv := placeView{ID: p.ID, X: p.X, Y: p.Y, Links: p.Links}
 		if slices.Contains(g.Seen, p.ID) || slices.Contains(g.here().Links, p.ID) {
-			pv.Name = p.Name
+			pv.Name, pv.Scene = p.Name, p.Scene
 		}
 		v.Adventure.Places = append(v.Adventure.Places, pv)
 	}

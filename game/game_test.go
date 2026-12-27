@@ -1,6 +1,7 @@
 package game
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -144,7 +145,7 @@ func TestButtonMashingFinishesNearlyEveryAdventure(t *testing.T) {
 						s, _ = g.Seat(g.Combat.Turn.ID)
 						act = press(g, s)
 					} else {
-						s = g.standing()[0]
+						s = cmp.Or(g.Acting(), g.standing()[0])
 						key := "check:" + g.Place
 						goal := adv.Finale
 						for _, p := range slices.Backward(adv.Places) {
@@ -305,6 +306,79 @@ func TestOnlyAnImprovisedActionPassesTheTurn(t *testing.T) {
 	}
 }
 
+func TestTurnsOutsideFights(t *testing.T) {
+	fighter := func() *Hero { return hero(t, "dwarf", "fighter", "soldier", 0) }
+	g := newGame("English", 0, fighter(), fighter(), fighter())
+	a, b, c := g.Seats[0], g.Seats[1], g.Seats[2]
+	try := func(s *Seat, act Action, refused bool, next *Seat) {
+		t.Helper()
+		if err := play(g, s, act, nil); (err != nil) != refused || g.Acting() != next {
+			t.Fatalf("%+v: %v, next is %+v", act, err, g.Acting())
+		}
+	}
+	try(b, Action{Type: "say", Text: "me first"}, true, a)
+	try(b, Action{Type: "move", Place: "road"}, true, a)
+	try(b, Action{Type: "rest"}, true, a)
+	try(b, Action{Type: "end"}, true, a)
+	try(b, Action{Type: "potion"}, false, a) // free at any time
+	try(a, Action{Type: "say", Text: "hello"}, false, b)
+	try(b, Action{Type: "move", Place: "nowhere"}, true, b)
+	try(b, Action{Type: "rest"}, false, c)
+	lines := len(g.Log)
+	try(c, Action{Type: "end"}, false, a)
+	if len(g.Log) != lines {
+		t.Error("ending a turn should not be narrated")
+	}
+	b.HP = 0
+	try(a, Action{Type: "say", Text: "wake up"}, false, c) // over the unconscious hero
+	b.HP = 5
+	if prompt := g.userPrompt(""); !strings.Contains(prompt, "Next to act: "+c.Hero.Name) {
+		t.Error("the narrator does not know who is next")
+	}
+	g.Leave(c)
+	if g.Acting() != a {
+		t.Error("leaving should pass the turn on")
+	}
+	if !strings.Contains(string(g.View()), `"turn":{"id":"p0","action":1,`) {
+		t.Error("players cannot see whose turn it is")
+	}
+	g.Leave(b)
+	if g.Acting() != nil || !strings.Contains(string(g.View()), `"turn":null`) {
+		t.Error("a hero alone has no turns to wait for")
+	}
+	try(a, Action{Type: "end"}, true, nil)
+}
+
+func TestRollingByHand(t *testing.T) {
+	g := newGame("English", 0, hero(t, "dwarf", "fighter", "soldier", 0), hero(t, "dwarf", "fighter", "soldier", 0))
+	a, b := g.Seats[0], g.Seats[1]
+	play(g, a, Action{Type: "dice", Manual: true}, nil)
+	play(g, b, Action{Type: "dice", Manual: true}, nil)
+	var asked []Waiting
+	there := true
+	g.Wait = func() bool { asked = append(asked, *g.Roll); return there }
+	g.roller, a.Armed, a.Inspiration = a, true, true
+	g.check(a, "athletics", 12, "to climb", "")
+	g.check(b, "athletics", 12, "to climb", "") // not Budi's action, so it does not wait for him
+	if len(asked) != 1 || asked[0] != (Waiting{ID: a.ID, Label: "Athletics", Why: "to climb", Bonus: a.Sheet().Skills["athletics"], Adv: 1, DC: 12}) || g.Roll != nil {
+		t.Errorf("%+v", asked)
+	}
+	if r := g.Log[len(g.Log)-2]; len(r.Rolls) != 2 || r.DC != 12 || r.Label != "Athletics" {
+		t.Errorf("%+v", r.Roll)
+	}
+	g.startFight([]Group{{Monster: "ogre", Count: 1}})
+	g.strike(a, g.Combat.Foes[0], a.Sheet().Attacks[0])
+	if len(asked) != 2 || asked[1].DC != 0 {
+		t.Errorf("an attack should wait and not tell the armour class: %+v", asked[1:])
+	}
+	there = false
+	g.heroSave(a, "dex", 12, "a trap", false)
+	g.heroSave(a, "dex", 12, "a trap", false)
+	if len(asked) != 3 {
+		t.Errorf("waited %d times", len(asked))
+	}
+}
+
 func TestLeaveInAFight(t *testing.T) {
 	for range 50 {
 		g := newGame("English", 0, hero(t, "elf", "rogue", "criminal", 0), hero(t, "orc", "monk", "soldier", 0), hero(t, "gnome", "druid", "sage", 0))
@@ -323,6 +397,9 @@ func TestViewKeepsSecrets(t *testing.T) {
 	g := newGame("English", 1, hero(t, "elf", "fighter", "sage", 0))
 	g.Notes = []string{"the butler did it"}
 	view := string(g.View())
+	if !strings.Contains(view, `"scene":"gate"`) || !strings.Contains(view, `"name":"","scene":""`) {
+		t.Error("a scene should show with the name of its place")
+	}
 	for _, secret := range []string{"Vesh", "wedding ring", "butler", "The Deep Crypt"} {
 		if strings.Contains(view, secret) {
 			t.Errorf("players can read %q", secret)
@@ -337,13 +414,13 @@ func TestViewKeepsSecrets(t *testing.T) {
 
 func TestReadAdventureRepairs(t *testing.T) {
 	place := func(id, links string) string {
-		return `{"id":"` + id + `","name":"` + id + `","x":"500","y":-4,"links":[` + links + `],"desc":"d","foes":[{"monster":"dracolich","count":9},{"monster":"wolf","count":99.0}]}`
+		return `{"id":"` + id + `","name":"` + id + `","x":"500","y":-4,"scene":"` + id + `","links":[` + links + `],"desc":"d","foes":[{"monster":"dracolich","count":9},{"monster":"wolf","count":99.0}]}`
 	}
-	a, err := ReadAdventure("Sure! ```json\n{\"title\":\"T\",\"intro\":\"i\",\"places\":["+place("a", `"zzz"`)+","+place("b", "")+","+place("c", `"b"`)+"]}\n```", "x", 1)
+	a, err := ReadAdventure("Sure! ```json\n{\"title\":\"T\",\"intro\":\"i\",\"places\":["+place("cave", `"zzz"`)+","+place("b", "")+","+place("c", `"b"`)+"]}\n```", "x", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := a.Places[1]; len(a.Places[0].Foes) != 0 || len(b.Foes) != 1 || b.Foes[0].Count != 5 || b.X != 90 || len(a.reach()) != 3 || a.Finale != "c" {
+	if b := a.Places[1]; len(a.Places[0].Foes) != 0 || len(b.Foes) != 1 || b.Foes[0].Count != 5 || b.X != 90 || len(a.reach()) != 3 || a.Finale != "c" || a.Places[0].Scene != "cave" || b.Scene != "" {
 		t.Errorf("%+v", b)
 	}
 	for _, raw := range []string{"no", "{}", `{"title":"T","intro":"i","places":[null]}`} {
@@ -351,7 +428,7 @@ func TestReadAdventureRepairs(t *testing.T) {
 			t.Errorf("accepted %s", raw)
 		}
 	}
-	if p := WriterPrompt("a haunted market", 2); !strings.Contains(p, `"enum":["forest"`) || strings.Contains(p, "%!") {
+	if p := WriterPrompt("a haunted market", 2); !strings.Contains(p, `"enum":["forest"`) || !strings.Contains(p, `"enum":["tavern"`) || strings.Contains(p, "%!") {
 		t.Error("the writer prompt is broken")
 	}
 }

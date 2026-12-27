@@ -24,7 +24,9 @@ type room struct {
 	taken   bool
 	changed chan struct{} // closed and replaced on every change
 	view    []byte
-	speech  string // what the narrator has said so far this turn
+	speech  string        // what the narrator has said so far this turn
+	roller  string        // the player who should tap a die now
+	tapped  chan struct{} // closed when they do
 }
 
 func (r *room) take() error {
@@ -52,6 +54,36 @@ func (r *room) speak(text string) {
 	defer r.mu.Unlock()
 	r.speech = text
 	r.wake()
+}
+
+// wait shows the game with its waiting roll until the player taps.
+func (r *room) wait(limit time.Duration, closing <-chan struct{}) bool {
+	tapped := make(chan struct{})
+	r.mu.Lock()
+	r.roller, r.tapped = r.game.Roll.ID, tapped
+	r.mu.Unlock()
+	r.publish(false)
+	select {
+	case <-tapped:
+		return true
+	case <-time.After(limit):
+	case <-closing:
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.roller = ""
+	return false
+}
+
+func (r *room) tap(player string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.roller != player {
+		return fail(400, "There is nothing to roll now.")
+	}
+	r.roller = ""
+	close(r.tapped)
+	return nil
 }
 
 func (r *room) wake() {
@@ -91,6 +123,7 @@ func (a *app) act(r *room, u user, seat *game.Seat, act game.Action) (err error)
 		}
 		r.publish(true)
 	}()
+	g.Wait = func() bool { return r.wait(a.rollWait, a.closing) }
 	r.publish(false)
 	var narrate game.Narrate
 	if a.ai != nil {
