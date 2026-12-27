@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { hero, type Style } from '../src/heroes.ts';
-import { MAP, building, buildingFor, foe, scene, terrain, vista } from '../src/world.ts';
+import { SCENES, backdropOf, iconOf, sceneFor } from '../src/scenes.ts';
+import { MAP, building, foe, scene, terrain, vista } from '../src/world.ts';
 
 const read = (name: string) => JSON.parse(readFileSync(new URL(`../../game/${name}.json`, import.meta.url), 'utf8'));
 const R = read('rules'), tales: any[] = read('adventures'), STYLES: Style[] = ['dark', 'story', 'pixel', 'cute'];
@@ -17,13 +18,22 @@ test('every hero, monster, place and landscape can be drawn in every style', () 
       whole(vista(theme, style), `${style} ${theme}`);
       const at = places.map((p: any) => [p.x / 100 * MAP.width, p.y / 100 * MAP.height]), draw = () => terrain(theme, style, at, [{ from: at[0], to: at[1], known: true }]);
       whole(draw(), `${style} ${theme}`); assert.equal(draw(), draw(), 'a map must look the same on every visit');
-      for (const p of places) whole(building(buildingFor(p.id, p.name), style), `${style} ${p.name}`);
+      for (const p of places) whole(building(iconOf(sceneFor(p, theme)), style), `${style} ${p.name}`);
     }
   }
 });
 
-test('places get a fitting picture, and unknown ones a house', () => {
-  const kinds = Object.fromEntries(tales[0].places.map((p: any) => [p.id, buildingFor(p.id, p.name)]));
-  assert.deepEqual(kinds, { inn: 'inn', road: 'road', quarry: 'cave', mill: 'mill', loft: 'barn', cellar: 'cellar' });
-  assert.equal(buildingFor('zork', 'Zork'), 'house');
+test('every scene can be drawn in every style and every kind of story', () => {
+  for (const style of STYLES) for (const s of SCENES) for (const theme of ['forest', 'crypt', 'coast', 'mountain']) whole(backdropOf(s, style, theme), `${style} ${s} ${theme}`);
+});
+
+test('every written place has a scene of its own kind', () => {
+  assert.deepEqual(tales.map(a => a.places.map((p: any) => sceneFor(p, a.theme)).join(' ')), [
+    'tavern road quarry mill barn cellar', 'gate shed graveyard chapel stairs crypt', 'harbour cave reef wreck tunnel temple', 'village tower pass shrine bridge lair']);
+});
+
+test('the server chooses the scene, then the words, then the kind of story', () => {
+  assert.equal(sceneFor({ id: 'inn', name: 'The Inn', scene: 'castle' }, 'forest'), 'castle');
+  assert.equal(sceneFor({ id: 'x', name: 'Pasar Malam', scene: 'toString' }, 'forest'), 'market');
+  assert.deepEqual(['forest', 'crypt', 'coast', 'mountain', 'other'].map(theme => sceneFor({ id: 'zork', name: null }, theme)), ['forest', 'graveyard', 'harbour', 'pass', 'forest']);
 });
