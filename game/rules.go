@@ -153,6 +153,7 @@ type Monster struct {
 var AbilityKeys = []string{"str", "dex", "con", "int", "wis", "cha"}
 
 var rules struct {
+	Scenes        []string              `json:"SCENES"` // the background pictures
 	Abilities     map[string]string     `json:"ABILITIES"`
 	StandardArray []int                 `json:"STANDARD_ARRAY"`
 	PointCost     map[int]int           `json:"POINT_COST"`

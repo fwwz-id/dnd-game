@@ -142,6 +142,8 @@ type gameView struct {
 	Busy, Stuck bool
 	Status      string
 	Options     []string
+	Turn        *struct{ ID string }
+	Roll        *struct{ ID, Label string }
 	Seats       []struct {
 		ID   string
 		Hero struct{ Name string }
@@ -263,7 +265,13 @@ func TestSharedGame(t *testing.T) {
 	budi.want(200, "POST", "games/"+strings.ToLower(code)+"/join", `{"heroId":"`+sari+`"}`)
 	g = ana.watch(code, func(g gameView) bool { return settled(g) && len(g.Seats) == 2 })
 
-	// Budi acts; Ana sees the roll and the story on her own phone.
+	// Ana lets Budi go first. He acts, and she sees the roll and the story on her own phone.
+	budi.want(400, "POST", "games/"+code+"/act", `{"type":"say","text":"me first"}`)
+	asked := len(ai.asked)
+	budi.want(200, "POST", "games/"+code+"/skip", "")
+	if len(ai.asked) != asked {
+		t.Error("skipping should not cost a narration")
+	}
 	ai.say(toolCall("ability_check", `{"hero":"`+g.Seats[1].ID+`","skill":"perception","dc":12,"why":"to look"}`), text("Something moves.\nOPTIONS: a | b | c"))
 	seen := make(chan gameView)
 	go func() {
@@ -295,7 +303,7 @@ func TestSharedGame(t *testing.T) {
 	}
 
 	ai.say(`!400 {"error":"secret Budget has been exceeded"}`)
-	if r := ana.want(502, "POST", "games/"+code+"/act", `{"type":"say","text":"hello"}`); !strings.Contains(string(r.body), "out of credit") || strings.Contains(string(r.body), "secret") {
+	if r := budi.want(502, "POST", "games/"+code+"/act", `{"type":"say","text":"hello"}`); !strings.Contains(string(r.body), "out of credit") || strings.Contains(string(r.body), "secret") {
 		t.Errorf("%s", r.body)
 	}
 	if g := ana.watch(code, settled); !g.Stuck {
@@ -308,6 +316,42 @@ func TestSharedGame(t *testing.T) {
 	budi.want(200, "POST", "games/"+code+"/leave", "")
 	ana.want(404, "POST", "games/"+code+"/join", `{"heroId":"`+mira+`"}`)
 	ana.start(mira) // free again
+}
+
+func TestTapToRoll(t *testing.T) {
+	server, a, ai := setup(t)
+	ana := newPlayer(t, server).join("Ana")
+	code := ana.start(ana.hero("Mira"))
+	id := ana.watch(code, settled).Seats[0].ID
+	act := "games/" + code + "/act"
+	ana.want(400, "POST", act, `{"type":"roll"}`)
+	ana.want(200, "POST", act, `{"type":"dice","manual":true}`)
+	jump := func() chan reply {
+		ai.say(toolCall("ability_check", `{"hero":"`+id+`","skill":"athletics","dc":12,"why":"to jump"}`), text("Done.\nOPTIONS: a | b | c"))
+		acted := make(chan reply)
+		go func() { acted <- ana.send("POST", act, `{"type":"say","text":"I jump"}`) }()
+		return acted
+	}
+	acted := jump()
+	g := ana.watch(code, func(g gameView) bool { return g.Roll != nil })
+	if !g.Busy || g.Roll.ID != id || g.Roll.Label != "Athletics" || g.Log[len(g.Log)-1].T == "roll" {
+		t.Errorf("%+v", g)
+	}
+	ana.want(200, "POST", act, `{"type":"roll"}`)
+	ana.want(400, "POST", act, `{"type":"roll"}`)
+	if r := <-acted; r.status != 200 {
+		t.Errorf("%d %s", r.status, r.body)
+	}
+	if g = ana.watch(code, settled); g.Roll != nil || g.Log[len(g.Log)-2].T != "roll" {
+		t.Errorf("%+v", g)
+	}
+	a.rollWait = time.Millisecond // nobody taps
+	if r := <-jump(); r.status != 200 {
+		t.Errorf("%d %s", r.status, r.body)
+	}
+	if g = ana.watch(code, settled); g.Log[len(g.Log)-2].T != "roll" {
+		t.Errorf("%+v", g)
+	}
 }
 
 func TestGamesSurviveARestart(t *testing.T) {

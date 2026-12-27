@@ -29,6 +29,7 @@ type app struct {
 	ai         *narrator // nil in practice mode
 	invite     string
 	dailyTurns int
+	rollWait   time.Duration // for a player to tap their die
 
 	mu      sync.Mutex // guards rooms
 	rooms   map[string]*room
@@ -39,7 +40,7 @@ type app struct {
 }
 
 func newApp(s *store, ai *narrator, invite string, dailyTurns int) *app {
-	return &app{store: s, ai: ai, invite: invite, dailyTurns: dailyTurns, rooms: map[string]*room{}, closing: make(chan struct{})}
+	return &app{store: s, ai: ai, invite: invite, dailyTurns: dailyTurns, rollWait: 20 * time.Second, rooms: map[string]*room{}, closing: make(chan struct{})}
 }
 
 // failure is an error with a status and a text that is safe to show.
@@ -533,15 +534,22 @@ func (a *app) routes(static fs.FS) http.Handler {
 		if act.Type == "begin" || act.Type == "join" {
 			return nil, fail(400, "Unknown action.")
 		}
+		if act.Type == "roll" { // the turn that waits for it holds the room
+			room, err := member(r, u)
+			if err != nil {
+				return nil, err
+			}
+			return empty{}, room.tap(u.ID)
+		}
 		return turn(r, u, act, func(g *game.Game) (*game.Seat, error) { return g.Seat(u.ID) })
 	})
-	// Skips a player who put the phone down in the middle of a fight. Any party member may do it.
+	// Skips a player who put the phone down on their turn. Any party member may do it.
 	api("POST games/{code}/skip", func(_ http.ResponseWriter, r *http.Request, u user, _ func(any) error) (any, error) {
 		return turn(r, u, game.Action{Type: "end"}, func(g *game.Game) (*game.Seat, error) {
-			if g.Combat == nil || g.Combat.Turn == nil {
-				return nil, fail(400, "Nobody to skip.")
+			if s := g.Acting(); s != nil {
+				return s, nil
 			}
-			return g.Seat(g.Combat.Turn.ID)
+			return nil, fail(400, "Nobody to skip.")
 		})
 	})
 	api("POST games/{code}/leave", func(_ http.ResponseWriter, r *http.Request, u user, _ func(any) error) (any, error) {

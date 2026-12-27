@@ -54,6 +54,7 @@ type Seat struct {
 	Inspiration bool           `json:"inspiration"`
 	Armed       bool           `json:"armed"`    // will use Heroic Inspiration on the next roll
 	Inspired    bool           `json:"inspired"` // holds a bardic d6
+	Manual      bool           `json:"manual"`   // taps to roll their own dice
 }
 
 type Foe struct {
@@ -142,6 +143,16 @@ type Roll struct {
 	Dmg    int    `json:"dmg"`
 }
 
+// Waiting is a roll that the game holds until its player taps the die.
+type Waiting struct {
+	ID    string `json:"id"` // of the seat
+	Label string `json:"label"`
+	Why   string `json:"why"`
+	Bonus int    `json:"bonus"`
+	Adv   int    `json:"adv"`
+	DC    int    `json:"dc,omitzero"` // left out of attacks, so the foe's armour stays a secret
+}
+
 const Indonesian = "Bahasa Indonesia"
 
 type Game struct {
@@ -158,6 +169,8 @@ type Game struct {
 	Log       []*Entry   `json:"log"`
 	Seq       int        `json:"seq"`
 	Combat    *Combat    `json:"combat"`
+	Next      string     `json:"next"` // the seat to act outside fights, see Acting
+	Roll      *Waiting   `json:"roll"`
 	Status    string     `json:"status"` // playing, won or lost
 	Epilogue  string     `json:"epilogue"`
 	Options   []string   `json:"options"`
@@ -168,6 +181,10 @@ type Game struct {
 		Long  int `json:"long"`
 	} `json:"rests"`
 	Updated int64 `json:"updated"` // milliseconds
+
+	// Wait holds a roll until its player taps, and reports false when they did not in time.
+	Wait   func() bool `json:"-"`
+	roller *Seat       // who may tap during this action
 }
 
 func NewGame(code string, a *Adventure, lang string, seat *Seat) *Game {
@@ -265,8 +282,32 @@ func (g *Game) standing() (up []*Seat) {
 	return up
 }
 
+// Acting is the hero whose turn it is. Outside fights it is nil when there is nobody to take turns with.
+func (g *Game) Acting() *Seat {
+	id, among := g.Next, g.Seats
+	if c := g.Combat; c != nil {
+		if c.Turn == nil {
+			return nil
+		}
+		id = c.Turn.ID
+	} else if among = g.standing(); len(among) < 2 || g.Status != "playing" {
+		return nil
+	}
+	// A hero who left or fell since then makes way for the first one standing.
+	return among[max(0, slices.IndexFunc(among, func(s *Seat) bool { return s.ID == id }))]
+}
+
 func (g *Game) isTurn(s *Seat) bool {
-	return g.Combat != nil && g.Combat.Turn != nil && g.Combat.Turn.ID == s.ID
+	now := g.Acting()
+	return now == s || now == nil && g.Combat == nil
+}
+
+// pass gives the turn to the next hero, outside fights.
+func (g *Game) pass() {
+	if now := g.Acting(); now != nil && g.Combat == nil {
+		up := g.standing()
+		g.Next = up[(slices.Index(up, now)+1)%len(up)].ID
+	}
 }
 
 /* ---------- the log ---------- */
@@ -353,6 +394,27 @@ func (s *Seat) roll(bonus int, plus, minus bool) *Roll {
 	return d20(bonus, plus, minus, rules.Species[s.Hero.Species].Lucky)
 }
 
+// roll is a d20 that players see. In their own action, a player who likes to roll by hand taps first.
+func (g *Game) roll(s *Seat, w Waiting, plus, minus bool) *Roll {
+	if s.Manual && g.roller == s && g.Wait != nil {
+		w.ID = s.ID
+		plus = plus || s.Armed
+		if plus && !minus {
+			w.Adv = 1
+		} else if minus && !plus {
+			w.Adv = -1
+		}
+		g.Roll = &w
+		if !g.Wait() {
+			g.roller = nil // they put the phone down, so the rest of this action rolls by itself
+		}
+		g.Roll = nil
+	}
+	r := s.roll(w.Bonus, plus, minus)
+	r.Label, r.Why, r.DC = w.Label, w.Why, w.DC
+	return r
+}
+
 func (s *Seat) blessing() int {
 	if s.Effects.has("bless") {
 		return d(4)
@@ -376,8 +438,7 @@ func (g *Game) check(s *Seat, skill string, dc int, why, mode string) (bool, err
 	} else {
 		return false, bad("Unknown skill or ability: %s", skill)
 	}
-	r := s.roll(bonus, mode == "advantage" || (s.Effects.has("rage") && ability == "str"), mode == "disadvantage" || s.Effects.has("poisoned"))
-	r.DC, r.Label, r.Why = clamp(dc, 5, 30), label, why
+	r := g.roll(s, Waiting{Label: label, Why: why, Bonus: bonus, DC: clamp(dc, 5, 30)}, mode == "advantage" || (s.Effects.has("rage") && ability == "str"), mode == "disadvantage" || s.Effects.has("poisoned"))
 	extra := ""
 	if r.Total < r.DC && s.Inspired {
 		b := d(6)
@@ -393,8 +454,13 @@ func (g *Game) check(s *Seat, skill string, dc int, why, mode string) (bool, err
 func (g *Game) heroSave(s *Seat, ability string, dc int, why string, quiet bool) bool {
 	mental := ability == "int" || ability == "wis" || ability == "cha"
 	plus := (rules.Species[s.Hero.Species].MentalSaves && mental) || (ability == "dex" && (s.Effects.has("dodge") || (s.Hero.Cls == "barbarian" && s.Hero.Level >= 2))) || (ability == "str" && s.Effects.has("rage"))
-	r := s.roll(s.Sheet().Saves[ability]+s.blessing(), plus, ability == "dex" && s.Effects.has("restrained"))
-	r.DC, r.Label, r.Why = dc, rules.Abilities[ability]+" save", why
+	minus, w := ability == "dex" && s.Effects.has("restrained"), Waiting{Label: rules.Abilities[ability] + " save", Why: why, Bonus: s.Sheet().Saves[ability] + s.blessing(), DC: dc}
+	var r *Roll
+	if quiet {
+		r = s.roll(w.Bonus, plus, minus)
+	} else {
+		r = g.roll(s, w, plus, minus)
+	}
 	r.OK = r.Total >= dc && !((ability == "str" || ability == "dex") && s.Effects.has(helpless...))
 	if !quiet {
 		g.log(Entry{T: "roll", Fresh: true, Who: s.Hero.Name, Roll: r, Text: fmt.Sprintf("%s makes a %s: %d against DC %d, %s.", s.Hero.Name, r.Label, r.Total, dc, result(r.OK))})
@@ -780,6 +846,7 @@ type Action struct {
 	Text   string `json:"text"`
 	Place  string `json:"place"`
 	Kind   string `json:"kind"` // of rest
+	Manual bool   `json:"manual"`
 }
 
 // foe finds the target, or the first foe still standing.
@@ -803,13 +870,12 @@ func (g *Game) ally(id string, self *Seat) *Seat {
 func (g *Game) strike(s *Seat, f *Foe, a Attack) bool {
 	sh, t, m := s.Sheet(), g.Combat.Turn, f.monster()
 	frozen := f.Effects.has(helpless...)
-	r := s.roll(a.Hit+s.blessing(),
+	r := g.roll(s, Waiting{Label: a.Name, Why: g.tr("against %s", "melawan %s", f.Name), Bonus: a.Hit + s.blessing()},
 		frozen || f.Effects.has("outlined", "restrained", "exposed", "vexed") || (f.Effects.has("prone") && !a.Ranged) || s.Effects.has("hidden") || (s.Effects.has("reckless") && a.Ability == "str") || (a.spell && s.Effects.has("sorcery")),
 		s.Effects.has("poisoned", "restrained") || (f.Effects.has("prone") && a.Ranged))
 	f.Effects.drop("exposed", "vexed")
 	s.Effects.drop("hidden")
-	r.Attack, r.Label, r.DC = true, a.Name, m.AC
-	r.Why = g.tr("against %s", "melawan %s", f.Name)
+	r.Attack, r.DC = true, m.AC
 	r.OK = r.Pick == 20 || (r.Pick != 1 && r.Total >= m.AC)
 	r.Crit = r.OK && (r.Pick == 20 || (frozen && !a.Ranged))
 	// The card goes in before "is defeated"; its text follows once the damage is known.
@@ -953,6 +1019,9 @@ var conditionsID = map[string]string{"stunned": "tertegun", "restrained": "terje
 func (g *Game) cast(s *Seat, act Action) (story bool, err error) {
 	sh, id, sp, name := s.Sheet(), act.Spell, rules.Spells[act.Spell], s.Hero.Name
 	if sp.Kind == "story" || (g.Combat == nil && sp.Kind != "heal" && sp.Kind != "ward") {
+		if !g.isTurn(s) {
+			return false, bad("Wait for your turn.")
+		}
 		return true, g.spendSpell(s, id)
 	}
 	if !sh.knows(id) {
@@ -1288,10 +1357,21 @@ func (g *Game) heroAct(s *Seat, act Action) (ended, story bool, err error) {
 		s.Armed = !s.Armed
 		return false, false, nil
 	}
+	if act.Type == "dice" {
+		s.Manual = act.Manual
+		return false, false, nil
+	}
 	if s.HP <= 0 {
 		return false, false, bad("%s is unconscious.", s.Hero.Name)
 	}
 	c := g.Combat
+	if act.Type == "end" && c == nil && g.Acting() != nil {
+		if !g.isTurn(s) {
+			return false, false, bad("Wait for your turn.")
+		}
+		g.pass()
+		return false, false, nil
+	}
 	if c != nil && !g.isTurn(s) {
 		return false, false, bad("Wait for your turn.")
 	}
@@ -1542,6 +1622,9 @@ func (g *Game) finish(victory bool, epilogue string) {
 // Leave takes a player out of the party. The caller keeps the last one from leaving.
 func (g *Game) Leave(s *Seat) {
 	acting := g.isTurn(s)
+	if acting {
+		g.pass()
+	}
 	g.endConc(s)
 	g.Seats = slices.DeleteFunc(g.Seats, func(x *Seat) bool { return x == s })
 	g.event("", "%s leaves the party.", "%s meninggalkan rombongan.", s.Hero.Name)
