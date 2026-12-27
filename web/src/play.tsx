@@ -5,7 +5,7 @@ import type { Action, Entry, Foe, Game, Seat } from './api';
 import { D20Art, FoeArt, MapView, Portrait } from './art';
 import { MONSTERS, SKILLS, SKILL_KEYS, SPELLS, signed } from './rules';
 import { t } from './text';
-import { Button, askText, confirm, fail, go, menu, purse, spellText, states, toHit, toast, type Choice } from './ui';
+import { Button, askText, confirm, fail, go, menu, pickLook, purse, spellText, states, toHit, toast, type Choice } from './ui';
 
 type Act = (a: Action) => Promise<unknown>;
 const left = (n: number) => t`${n} left`;
@@ -108,8 +108,9 @@ export function Play({ code, user }: { code: string; user: api.User }) {
   };
   const copy = async () => { await navigator.clipboard?.writeText(code).catch(() => {}); toast(t`Friends can join with the code ${code}.`); };
   const options = async () => {
-    const shared = g.seats.length > 1, choice = await menu(g.title, [['copy', t`Invite friends`, t`They join with code ${code}`], ['leave', t`Leave this adventure`, shared ? t`The party goes on without you` : t`Deletes this story. Your hero is kept`]]);
+    const shared = g.seats.length > 1, choice = await menu(g.title, [['copy', t`Invite friends`, t`They join with code ${code}`], ['look', t`Choose a look`, t`Changes only your own screen`], ['leave', t`Leave this adventure`, shared ? t`The party goes on without you` : t`Deletes this story. Your hero is kept`]]);
     if (choice === 'copy') await copy();
+    if (choice === 'look') await pickLook();
     if (choice === 'leave' && await confirm(t`Leave this adventure?`, `${shared ? t`Your friends keep playing.` : t`This story will be deleted.`} ${t`Your hero keeps all experience, gold and items.`}`, t`Leave`)) { await api.leave(code); go('home'); }
   };
 
@@ -123,6 +124,6 @@ export function Play({ code, user }: { code: string; user: api.User }) {
     <div class="dock">{!playing ? <div class="over"><h2>{g.status === 'won' ? t`Victory!` : t`The story ends`}</h2><p>{g.epilogue}</p><button class="btn" onClick={() => go('choose')}>{t`Choose another adventure`}</button></div>
       : g.combat ? <Fight g={g} me={me} foe={foe} aim={aim} act={act}>{retry}{myTurn && !g.busy && inspiration}</Fight>
       : <>{g.busy && <p class="status">{t`The narrator is speaking…`}</p>}<div class="chips">{retry}{g.options?.map(o => <button key={o} disabled={g.busy} onClick={() => say(o)}>{t(o)}</button>)}<Button disabled={g.busy} act={rest}>{t`Heal and rest`}</Button>{stories.length > 0 && <Button disabled={g.busy} act={cast}>{t`Cast a spell`}</Button>}{inspiration}</div></>}
-      {playing && <form class="say" onSubmit={e => { e.preventDefault(); say(line); }}><textarea rows={1} maxLength={600} aria-label={t`What do you do?`} placeholder={myTurn ? t`Or try something clever` : t`What do you do?`} value={line} onInput={e => setLine(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); say(line); } }} /><button class="btn gold" disabled={g.busy || me.hp <= 0 || (!!g.combat && !myTurn)}>{t`Do it`}</button></form>}</div>
+      {playing && <form class="say" onSubmit={e => { e.preventDefault(); say(line); }}><textarea rows={1} maxLength={600} aria-label={t`What do you do?`} placeholder={myTurn ? t`Or try something clever` : t`What do you do?`} value={line} onInput={e => setLine(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); say(line); } }} /><button class="btn" disabled={g.busy || me.hp <= 0 || (!!g.combat && !myTurn)}>{t`Do it`}</button></form>}</div>
   </div>;
 }

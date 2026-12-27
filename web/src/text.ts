@@ -114,6 +114,7 @@ const ID: Record<string, string> = {
   '{0} {1}': '{1} {0}', 'Level {0} {1}': '{1} level {0}', 'Cancel': 'Batal', 'Back': 'Kembali', 'Sign out {0}': 'Keluar ({0})',
   'Pick a hero, pick a story, and roll.': 'Pilih pahlawan, pilih cerita, lalu lempar dadu.',
   'Practice narrator is on: the written adventures work, but the story does not improvise until the AI narrator is connected.': 'Narator latihan sedang aktif: petualangan bawaan bisa dimainkan, tapi cerita belum bisa berimprovisasi sampai narator AI tersambung.',
+  'Choose a look': 'Pilih tampilan', 'Look: {0}': 'Tampilan: {0}', 'Changes only your own screen': 'Hanya mengubah layarmu sendiri', 'Dark fantasy': 'Fantasi gelap', 'Storybook': 'Buku cerita', 'Pixel art': 'Pixel art', 'Cartoon': 'Kartun',
   'Your adventures': 'Petualanganmu', 'Join with a code': 'Gabung pakai kode', 'New adventure': 'Petualangan baru', 'Won': 'Menang', 'Ended': 'Selesai', 'At {0}': 'Di {0}',
   'No stories yet. Start one, and it saves after every turn.': 'Belum ada cerita. Mulai satu, dan game tersimpan otomatis setiap giliran.',
   'Your heroes': 'Pahlawanmu', 'Create a hero': 'Buat pahlawan', 'Rules are simplified for play on a phone.': 'Aturan disederhanakan supaya nyaman dimainkan di HP.',
