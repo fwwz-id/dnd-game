@@ -71,7 +71,7 @@ export function Play({ code, user }: { code: string; user: api.User }) {
   useEffect(() => {
     let away = false;
     return api.watch(code, {
-      game: next => { setGame(next); if (!next.busy || next.log.at(-1)?.t === 'narration') setLive(''); }, speak: setLive,
+      game: next => { setGame(next); setLive(''); }, speak: setLive,
       lost: forGood => { if (forGood) { toast('That game is not available to you.'); go('home'); } else away = true; },
       back: () => { if (away) { away = false; toast('Back at the table.'); } },
     });
