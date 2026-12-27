@@ -490,3 +490,12 @@ func TestSplitOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestCasualIndonesian(t *testing.T) {
+	for _, lang := range []string{"English", Indonesian} {
+		p := newGame(lang, 0, hero(t, "human", "fighter", "soldier", 0))
+		if got := strings.Contains(p.systemPrompt(), casual) && strings.Contains(p.userPrompt(""), "casual spoken Indonesian"); got != (lang == Indonesian) {
+			t.Errorf("%s: casual Indonesian is %v", lang, got)
+		}
+	}
+}

@@ -282,10 +282,10 @@ func (g *Party) freeAttack(by, on string) {
 	i := slices.IndexFunc(g.Combat.Foes, func(f *Foe) bool { return f.ID == by || f.ID == on })
 	f := g.Combat.Foes[i]
 	if s, err := g.Seat(on); err == nil {
-		g.event("fight", "%s walks away, so %s gets a free attack.", "%s pergi, jadi %s dapat satu serangan gratis.", s.Hero.Name, f.Name)
+		g.event("fight", "%s walks away, so %s gets a free attack.", "%s pergi, jadi %s dapet satu serangan gratis.", s.Hero.Name, f.Name)
 		g.foeStrike(f, s, f.monster().Attack)
 	} else if s, err := g.Seat(by); err == nil {
-		g.event("fight", "%s walks away, so %s gets a free attack.", "%s pergi, jadi %s dapat satu serangan gratis.", f.Name, s.Hero.Name)
+		g.event("fight", "%s walks away, so %s gets a free attack.", "%s pergi, jadi %s dapet satu serangan gratis.", f.Name, s.Hero.Name)
 		g.strike(s, f, s.Sheet().melee())
 	}
 }
@@ -622,7 +622,7 @@ func (g *Party) foeTurn(f *Foe) {
 	m, solo, at := f.monster(), len(g.Seats) == 1, g.Combat.Spots
 	g.Combat.Reacted = slices.DeleteFunc(g.Combat.Reacted, func(id string) bool { return id == f.ID })
 	if f.Effects.has(helpless...) {
-		g.event("", "%s cannot act.", "%s tidak bisa bertindak.", f.Name)
+		g.event("", "%s cannot act.", "%s nggak bisa ngapa-ngapain.", f.Name)
 		f.Effects = slices.DeleteFunc(f.Effects, func(e Effect) bool {
 			return slices.Contains(helpless, e.ID) && (e.Once || f.save("wis", cmp.Or(e.DC, 10)))
 		})
@@ -631,7 +631,7 @@ func (g *Party) foeTurn(f *Foe) {
 	for _, s := range g.standing() {
 		if cover, ok := g.sight(at[f.ID], at[s.ID]); ok && cover < 5 && s.Effects.has("hidden") {
 			s.Effects.drop("hidden")
-			g.event("", "%s spots %s.", "%s melihat %s.", f.Name, s.Hero.Name)
+			g.event("", "%s spots %s.", "%s ngeliat %s.", f.Name, s.Hero.Name)
 		}
 	}
 	steps := m.Speed / 5
@@ -670,7 +670,7 @@ func (g *Party) foeTurn(f *Foe) {
 			}
 			ways, to := g.chase(f, 2*steps)
 			if to != at[f.ID] {
-				g.event("", "%s runs closer.", "%s berlari mendekat.", f.Name)
+				g.event("", "%s runs closer.", "%s lari mendekat.", f.Name)
 			}
 			go_(ways, to)
 			return
@@ -708,7 +708,7 @@ func (g *Party) breathe(f *Foe, ways map[int]way, walk func(map[int]way, int) bo
 	if len(g.Seats) == 1 {
 		dmg = (dmg + 1) / 2
 	}
-	g.event("fight", "%s uses %s!", "%s memakai %s!", f.Name, b.Name)
+	g.event("fight", "%s uses %s!", "%s pakai %s!", f.Name, b.Name)
 	for _, s := range g.standing() {
 		if best.hits(s.ID) {
 			g.blast(s, dmg, b.Save, b.DC, b.Type, b.Name, f.Name)
@@ -722,7 +722,7 @@ func (g *Party) blast(s *Seat, dmg int, save string, dc int, kind, why, by strin
 	if g.heroSave(s, save, dc, why, false) {
 		dmg /= 2
 	}
-	g.event("bad", "%s takes %d damage.", "%s menerima %d kerusakan.", s.Hero.Name, g.hurtHero(s, dmg, kind, by))
+	g.event("bad", "%s takes %d damage.", "%s kena %d damage.", s.Hero.Name, g.hurtHero(s, dmg, kind, by))
 }
 
 func (g *Party) foeStrike(f *Foe, s *Seat, a Blow) {
@@ -739,7 +739,7 @@ func (g *Party) foeStrike(f *Foe, s *Seat, a Blow) {
 	}
 	crit := r.Pick == 20
 	if !crit && (r.Pick == 1 || r.Total < ac) {
-		g.event("", "%s attacks %s%s and misses (%d against AC %d).", "%s menyerang %s%s tapi meleset (%d melawan AC %d).", f.Name, s.Hero.Name, far, r.Total, ac)
+		g.event("", "%s attacks %s%s and misses (%d against AC %d).", "%s nyerang %s%s tapi meleset (%d lawan AC %d).", f.Name, s.Hero.Name, far, r.Total, ac)
 		return
 	}
 	dmg := g.hurtHero(s, roll(a.Dmg, crit), a.Type, f.Name)
@@ -747,9 +747,9 @@ func (g *Party) foeStrike(f *Foe, s *Seat, a Blow) {
 		dmg += g.hurtHero(s, roll(a.Plus, crit), a.PlusType, f.Name)
 	}
 	if crit {
-		g.event("bad", "%s lands a critical hit on %s%s for %d damage.", "Serangan telak! %s mengenai %s%s, %d kerusakan.", f.Name, s.Hero.Name, far, dmg)
+		g.event("bad", "%s lands a critical hit on %s%s for %d damage.", "Telak banget! Serangan %s kena %s%s, %d damage.", f.Name, s.Hero.Name, far, dmg)
 	} else {
-		g.event("bad", "%s hits %s%s for %d damage (%d against AC %d).", "%s mengenai %s%s, %d kerusakan (%d melawan AC %d).", f.Name, s.Hero.Name, far, dmg, r.Total, ac)
+		g.event("bad", "%s hits %s%s for %d damage (%d against AC %d).", "Serangan %s kena %s%s, %d damage (%d lawan AC %d).", f.Name, s.Hero.Name, far, dmg, r.Total, ac)
 	}
 }
 
