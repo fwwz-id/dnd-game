@@ -281,7 +281,7 @@ func (g *Party) catchUp() error {
 			o.sleep()
 		}
 		o.At = max(o.At, g.At)
-		o.event("move", "Time passes for %s at %s. It is now %s.", "Waktu berlalu buat %s di %s. Sekarang %s.", o.names(), o.here().Name, g.clock(o.At))
+		o.event("move", "Time passes for %s at %s. It is now %s.", "%s nunggu di %s. Sekarang %s.", o.names(), o.here().Name, g.clock(o.At))
 	}
 	return nil
 }
@@ -359,7 +359,7 @@ func (g *Party) travel(id string, stay []*Seat) (first bool, err error) {
 	if slices.ContainsFunc(stay, func(s *Seat) bool { return !s.Dead }) {
 		g.split(stay)
 	}
-	who := g.tr("The party", "Rombongan")
+	who := g.tr("The party", "Kalian")
 	if len(g.Parties) > 1 {
 		who = g.names()
 	}
@@ -376,7 +376,7 @@ func (g *Party) travel(id string, stay []*Seat) (first bool, err error) {
 		}
 		c.Gone, c.Left = c.Gone+today, trip-today
 		g.Camp = &c
-		g.event("move", "%s walked until dark and made camp on the way to %s.", "%s sudah jalan 8 jam hari ini, jadi berkemah di jalan menuju %s.", who, g.place(id).Name)
+		g.event("move", "%s walked until dark and made camp on the way to %s.", "%s udah jalan 8 jam hari ini, jadi berkemah dulu di jalan ke %s.", who, g.place(id).Name)
 	} else {
 		first = !slices.Contains(g.Seen, id)
 		g.Place, g.Camp, g.Seen = id, nil, union(g.Seen, []string{id})

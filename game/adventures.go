@@ -177,7 +177,7 @@ Make it feel specific: named people who want things, one good twist, and a final
 - check is one interesting skill roll per place, dc 10 to 15, with what success and failure reveal. solves is true when success avoids the fight there.
 - loot: gold 0 to 40, potions 0 to 2, item is a story item or "".
 - secret is the narrator's private notes. ending says what counts as winning.
-- Write names and all text in the language of the idea. ids stay in English.
+- Write names and all text in the language of the idea. ids stay in English. Indonesian is casual and spoken, the way friends talk (nggak, udah, lagi, aja), never formal.
 - tagline is under 15 words. length is like "About an hour". Write plainly and vividly, without cliché.
 
 Reply with only one JSON object that matches this JSON schema:

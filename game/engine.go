@@ -477,7 +477,7 @@ func (g *Party) hurtHero(s *Seat, amount int, kind, source string) int {
 		s.Uses["giant"]--
 		b := max(0, d(12)+sh.Mods["con"])
 		amount = max(0, amount-b)
-		g.event("", "%s’s skin turns to stone and shrugs off %d damage.", "Kulit %s mengeras seperti batu dan menahan %d kerusakan.", s.Hero.Name, b)
+		g.event("", "%s’s skin turns to stone and shrugs off %d damage.", "Kulit %s jadi sekeras batu dan nahan %d damage.", s.Hero.Name, b)
 	}
 	if s.HP <= 0 {
 		s.Saves[1]++
@@ -493,19 +493,19 @@ func (g *Party) hurtHero(s *Seat, amount int, kind, source string) int {
 	if s.HP == 0 && s.Uses["relentless"] > 0 {
 		s.Uses["relentless"] = 0
 		s.HP = 1
-		g.event("", "%s refuses to fall and stays up with 1 HP.", "%s menolak tumbang dan bertahan dengan 1 HP.", s.Hero.Name)
+		g.event("", "%s refuses to fall and stays up with 1 HP.", "%s nggak mau tumbang dan masih berdiri dengan 1 HP.", s.Hero.Name)
 	}
 	if s.HP == 0 {
 		s.Saves = [2]int{}
 		g.endConc(s)
 		s.Effects.drop("rage", "dodge")
 		if source != "" {
-			g.event("bad", "%s falls unconscious to %s.", "%s pingsan karena %s.", s.Hero.Name, source)
+			g.event("bad", "%s falls unconscious to %s.", "%s pingsan gara-gara %s.", s.Hero.Name, source)
 		} else {
 			g.event("bad", "%s falls unconscious.", "%s pingsan.", s.Hero.Name)
 		}
 	} else if s.Conc != "" && !g.heroSave(s, "con", max(10, amount/2), "", true) {
-		g.event("", "%s loses concentration on %s.", "%s kehilangan konsentrasi pada %s.", s.Hero.Name, rules.Spells[s.Conc].Name)
+		g.event("", "%s loses concentration on %s.", "Konsentrasi %s buyar, jadi %s berhenti.", s.Hero.Name, rules.Spells[s.Conc].Name)
 		g.endConc(s)
 	}
 	return amount
@@ -523,7 +523,7 @@ func (s *Seat) heal(amount int) int {
 
 func (g *Party) die(s *Seat) {
 	s.Dead = true
-	g.event("bad", "%s is out of this adventure. The hero survives in your roster.", "%s keluar dari petualangan ini. Pahlawan ini tetap ada di daftarmu.", s.Hero.Name)
+	g.event("bad", "%s is out of this adventure. The hero survives in your roster.", "%s gugur dari petualangan ini. Tenang, pahlawannya masih ada di daftarmu.", s.Hero.Name)
 }
 
 func (g *Party) endConc(s *Seat) {
@@ -558,11 +558,11 @@ func (g *Party) hurtFoe(f *Foe, amount int, kind string) int {
 	}
 	if f.HP <= 0 && m.Fortitude && amount > 0 && kind != "radiant" && f.save("con", 5+amount) {
 		f.HP = 1
-		g.event("", "%s should be down, but keeps coming.", "%s seharusnya sudah tumbang, tapi terus maju.", f.Name)
+		g.event("", "%s should be down, but keeps coming.", "%s harusnya udah tumbang, tapi masih maju terus.", f.Name)
 	}
 	if f.HP <= 0 {
 		f.HP, f.Effects = 0, nil
-		g.event("good", "%s is defeated.", "%s dikalahkan.", f.Name)
+		g.event("good", "%s is defeated.", "%s kalah.", f.Name)
 	}
 	return amount
 }
@@ -615,7 +615,7 @@ func (g *Party) startFight(groups []Group) error {
 	slices.SortStableFunc(c.Order, func(a, b Order) int { return b.Init - a.Init })
 	g.Combat = c
 	g.lay()
-	g.event("fight", "Roll for initiative! Against you: %s.", "Pertarungan dimulai! Lawan kalian: %s.", strings.Join(names, ", "))
+	g.event("fight", "Roll for initiative! Against you: %s.", "Ayo bertarung! Lawan kalian: %s.", strings.Join(names, ", "))
 	g.advance()
 	return nil
 }
@@ -658,7 +658,7 @@ func (g *Party) advance() {
 			s.Temp = max(s.Temp, s.Sheet().Mods["cha"], 1)
 		}
 		if s.Effects.has(helpless...) {
-			g.event("", "%s cannot act this turn.", "%s tidak bisa bertindak giliran ini.", s.Hero.Name)
+			g.event("", "%s cannot act this turn.", "%s nggak bisa ngapa-ngapain giliran ini.", s.Hero.Name)
 			s.Effects.drop(helpless...)
 			continue
 		}
@@ -681,7 +681,7 @@ func (g *Party) deathSave(s *Seat) {
 	r := d(20)
 	if r == 20 {
 		s.HP, s.Saves = 1, [2]int{}
-		g.event("good", "%s rolls a natural 20 and gets back up with 1 HP!", "%s mendapat angka 20 dan bangkit lagi dengan 1 HP!", s.Hero.Name)
+		g.event("good", "%s rolls a natural 20 and gets back up with 1 HP!", "%s dapet angka 20 dan bangun lagi dengan 1 HP!", s.Hero.Name)
 		return
 	}
 	switch {
@@ -692,12 +692,12 @@ func (g *Party) deathSave(s *Seat) {
 	default:
 		s.Saves[1]++
 	}
-	g.event("", "%s makes a death save: %d (%d good, %d bad).", "%s berjuang antara hidup dan mati: %d (%d berhasil, %d gagal).", s.Hero.Name, r, min(3, s.Saves[0]), min(3, s.Saves[1]))
+	g.event("", "%s makes a death save: %d (%d good, %d bad).", "%s lagi antara hidup dan mati: %d (%d berhasil, %d gagal).", s.Hero.Name, r, min(3, s.Saves[0]), min(3, s.Saves[1]))
 	if s.Saves[1] >= 3 {
 		g.die(s)
 	} else if s.Saves[0] >= 3 {
 		s.HP, s.Saves = 1, [2]int{}
-		g.event("good", "%s steadies and comes round with 1 HP.", "%s membaik dan sadar kembali dengan 1 HP.", s.Hero.Name)
+		g.event("good", "%s steadies and comes round with 1 HP.", "%s udah mendingan dan sadar lagi dengan 1 HP.", s.Hero.Name)
 	}
 }
 
@@ -714,7 +714,7 @@ func (g *Party) over() bool {
 		xp /= len(g.Seats)
 		g.Cleared = union(g.Cleared, []string{g.here().ID})
 		g.endFight()
-		g.event("good", "The fight is won. Everyone gains %d XP.", "Pertarungan dimenangkan. Semua mendapat %d XP.", xp)
+		g.event("good", "The fight is won. Everyone gains %d XP.", "Kalian menang! Semua dapet %d XP.", xp)
 		g.giveXP(xp)
 		for _, s := range g.Seats {
 			if s.HP <= 0 && !s.Dead {
@@ -741,7 +741,7 @@ func (g *Party) setback() {
 	}
 	g.Place, g.Camp = g.Adventure.Places[0].ID, nil
 	g.sleep()
-	g.event("bad", "The whole party is down. They wake the next day, patched up, at %s, %d gold poorer. The danger is still out there.", "Seluruh rombongan tumbang. Esok harinya mereka siuman dan sudah dirawat di %s, tapi kehilangan %d emas. Bahayanya masih ada di luar sana.", g.here().Name, lost)
+	g.event("bad", "The whole party is down. They wake the next day, patched up, at %s, %d gold poorer. The danger is still out there.", "Semuanya tumbang. Besoknya kalian sadar dan udah dirawat di %s, tapi %d emas hilang. Bahayanya masih ada di luar sana.", g.here().Name, lost)
 	g.meet()
 }
 
@@ -757,7 +757,7 @@ func (g *Party) giveXP(xp int) {
 	for _, s := range g.Seats {
 		before := s.Sheet().HPMax
 		for _, up := range s.Hero.gainXP(xp) {
-			g.event("good", "%s reaches level %d! Gained: %s.", "%s naik ke level %d! Mendapat: %s.", s.Hero.Name, up.level, cmp.Or(strings.Join(up.got, ", "), "HP"))
+			g.event("good", "%s reaches level %d! Gained: %s.", "%s naik ke level %d! Dapet: %s.", s.Hero.Name, up.level, cmp.Or(strings.Join(up.got, ", "), "HP"))
 			sh := s.Sheet()
 			s.HP += sh.HPMax - before
 			before = sh.HPMax
@@ -813,7 +813,7 @@ func (g *Party) strike(s *Seat, f *Foe, a Attack) bool {
 		card.Text = fmt.Sprintf("%s attacks %s with %s: %d, a miss.", s.Hero.Name, f.Name, a.Name, r.Total)
 		if a.Mastery == "graze" && a.Bonus > 0 {
 			n := g.hurtFoe(f, a.Bonus, a.Type)
-			g.event("", "The blow still grazes %s for %d damage.", "Serangan itu tetap menggores %s, %d kerusakan.", f.Name, n)
+			g.event("", "The blow still grazes %s for %d damage.", "Serangannya masih nyerempet %s, %d damage.", f.Name, n)
 		}
 		return false
 	}
@@ -885,7 +885,7 @@ func (g *Party) strike(s *Seat, f *Foe, a Attack) bool {
 		case "topple":
 			if !f.save("con", 8+sh.Prof+a.Bonus) {
 				f.Effects.add(Effect{ID: "prone"})
-				g.event("", "%s is knocked prone.", "%s jatuh terjengkang.", f.Name)
+				g.event("", "%s is knocked prone.", "%s jatuh telentang.", f.Name)
 			}
 		}
 		if a.rider != "" {
@@ -948,11 +948,11 @@ func (g *Party) spendSpell(s *Seat, id string) error {
 	if _, err := s.paySlot(id); err != nil {
 		return err
 	}
-	g.event("", "%s casts %s.", "%s merapal %s.", s.Hero.Name, rules.Spells[id].Name)
+	g.event("", "%s casts %s.", "%s pakai %s.", s.Hero.Name, rules.Spells[id].Name)
 	return nil
 }
 
-var conditionsID = map[string]string{"stunned": "tertegun", "restrained": "terjerat", "outlined": "berpendar", "asleep": "tertidur", "paralyzed": "lumpuh", "prone": "jatuh", "exposed": "terbuka"}
+var conditionsID = map[string]string{"stunned": "bengong", "restrained": "terjerat", "outlined": "jadi bercahaya", "asleep": "ketiduran", "paralyzed": "nggak bisa gerak", "prone": "jatuh", "exposed": "lagi lengah"}
 
 // cast reports whether the narrator should work out the effect.
 func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
@@ -1056,7 +1056,7 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 			g.strikeAgain(s, target, a)
 		}
 	case "save":
-		g.event("", "%s casts %s (DC %d).", "%s merapal %s (DC %d).", name, sp.Name, dc)
+		g.event("", "%s casts %s (DC %d).", "%s pakai %s (DC %d).", name, sp.Name, dc)
 		dmg := roll(dice, false)
 		for _, f := range caught(target) {
 			n, saved := dmg, f.save(sp.Save, dc)
@@ -1068,11 +1068,11 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 			}
 			switch {
 			case !saved:
-				g.event("", "%s fails the save and takes %d damage.", "%s gagal bertahan dan menerima %d kerusakan.", f.Name, n)
+				g.event("", "%s fails the save and takes %d damage.", "%s gagal nahan dan kena %d damage.", f.Name, n)
 			case n > 0:
-				g.event("", "%s resists but still takes %d damage.", "%s bertahan tapi tetap menerima %d kerusakan.", f.Name, n)
+				g.event("", "%s resists but still takes %d damage.", "%s berhasil nahan, tapi tetap kena %d damage.", f.Name, n)
 			default:
-				g.event("", "%s resists.", "%s berhasil bertahan.", f.Name)
+				g.event("", "%s resists.", "%s berhasil nahan.", f.Name)
 			}
 			if !saved && sp.Rider != "" {
 				f.Effects.add(Effect{ID: sp.Rider})
@@ -1089,11 +1089,11 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 	case "missile":
 		n := 3 + up
 		dmg := roll(fmt.Sprintf("%dd4+%d", n, n), false)
-		g.event("", "%s’s %d magic missiles slam into %s for %d damage.", "%[2]d panah sihir %[1]s menghantam %[3]s, %[4]d kerusakan.", name, n, target.Name, dmg)
+		g.event("", "%s’s %d magic missiles slam into %s for %d damage.", "%[2]d panah sihir %[1]s kena %[3]s, %[4]d damage.", name, n, target.Name, dmg)
 		g.hurtFoe(target, dmg, sp.Type)
 	case "heal":
 		for _, x := range friends(len(g.Seats)) {
-			g.event("good", "%s casts %s. %s regains %d HP.", "%s merapal %s. HP %s pulih %d.", name, sp.Name, x.Hero.Name, x.heal(roll(dice, false)+sh.SpellMod))
+			g.event("good", "%s casts %s. %s regains %d HP.", "%s pakai %s. HP %s pulih %d.", name, sp.Name, x.Hero.Name, x.heal(roll(dice, false)+sh.SpellMod))
 		}
 	case "ward":
 		who := friends(3 + up)
@@ -1109,9 +1109,9 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 			x.Effects.add(Effect{ID: sp.Effect, Src: s.ID, Conc: sp.Conc})
 			names = append(names, x.Hero.Name)
 		}
-		g.event("good", "%s casts %s on %s.", "%s merapal %s pada %s.", name, sp.Name, strings.Join(names, ", "))
+		g.event("good", "%s casts %s on %s.", "%s pakai %s ke %s.", name, sp.Name, strings.Join(names, ", "))
 	case "control":
-		g.event("", "%s casts %s (DC %d).", "%s merapal %s (DC %d).", name, sp.Name, dc)
+		g.event("", "%s casts %s (DC %d).", "%s pakai %s (DC %d).", name, sp.Name, dc)
 		foes := caught(target)
 		for _, f := range g.Combat.living() { // a stronger Hold Person takes more people
 			if _, err := g.aim(s, f, sh.spell(id)); err == nil && sp.Humanoid && len(foes) <= up && f != target {
@@ -1121,16 +1121,16 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 		for _, f := range foes {
 			switch {
 			case sp.Humanoid && !f.monster().Humanoid:
-				g.event("", "%s is not humanoid, so nothing happens.", "%s bukan manusia atau sejenisnya, jadi tidak terjadi apa-apa.", f.Name)
+				g.event("", "%s is not humanoid, so nothing happens.", "%s bukan manusia atau sejenisnya, jadi nggak ngaruh.", f.Name)
 			case f.save(sp.Save, dc):
-				g.event("", "%s resists.", "%s berhasil bertahan.", f.Name)
+				g.event("", "%s resists.", "%s berhasil nahan.", f.Name)
 			default:
 				g.condition(f, Effect{ID: sp.Effect, Src: s.ID, Conc: sp.Conc, Once: sp.Once, DC: dc})
 			}
 		}
 	case "mark":
 		target.Effects.add(Effect{ID: "marked", Src: s.ID, Conc: true})
-		g.event("", "%s marks %s with %s.", "%s menandai %s dengan %s.", name, target.Name, sp.Name)
+		g.event("", "%s marks %s with %s.", "%s nandain %s pakai %s.", name, target.Name, sp.Name)
 	}
 	s.Effects.drop("hidden") // the words give the hero away
 	return false, nil
@@ -1285,42 +1285,42 @@ func (g *Party) useAbility(s *Seat, act Action) error {
 		g.Combat.Turn.Free = true
 	case "dodge":
 		s.Effects.add(Effect{ID: "dodge"})
-		g.event("", "%s focuses on defence.", "%s fokus bertahan.", n)
+		g.event("", "%s focuses on defence.", "%s fokus bertahan dulu.", n)
 	case "help":
 		target.Effects.add(Effect{ID: "helped", Src: s.ID})
-		g.event("", "%s distracts %s, so a friend can hit it more easily.", "%s mengalihkan perhatian %s, jadi teman lebih gampang kena.", n, target.Name)
+		g.event("", "%s distracts %s, so a friend can hit it more easily.", "%s ngalihin perhatian %s, jadi temannya lebih gampang nyerang.", n, target.Name)
 	case "rage":
 		s.Effects.add(Effect{ID: "rage"})
-		g.event("", "%s flies into a rage!", "%s mengamuk!", n)
+		g.event("", "%s flies into a rage!", "%s ngamuk!", n)
 	case "reckless":
 		s.Effects.add(Effect{ID: "reckless"})
-		g.event("", "%s throws caution away.", "%s menyerang tanpa pikir panjang.", n)
+		g.event("", "%s throws caution away.", "%s nyerang tanpa pikir panjang.", n)
 	case "secondwind":
-		g.event("good", "%s catches a second wind and regains %d HP.", "%s mengumpulkan tenaga lagi dan memulihkan %d HP.", n, s.heal(d(10)+h.Level))
+		g.event("good", "%s catches a second wind and regains %d HP.", "%s ngumpulin tenaga lagi dan pulih %d HP.", n, s.heal(d(10)+h.Level))
 	case "surge":
 		g.Combat.Turn.Action, g.Combat.Turn.Attacks = 1, 0
-		g.event("", "%s surges into another action!", "%s memaksa diri untuk bertindak sekali lagi!", n)
+		g.event("", "%s surges into another action!", "%s masih kuat buat satu aksi lagi!", n)
 	case "inspire":
 		friend.Inspired = true
-		g.event("good", "%s inspires %s with a d6.", "%s menyemangati %s dengan d6.", n, friend.Hero.Name)
+		g.event("good", "%s inspires %s with a d6.", "%s nyemangatin %s, dapet bonus d6.", n, friend.Hero.Name)
 	case "layonhands":
-		g.event("good", "%s lays on hands. %s regains %d HP.", "%s menyembuhkan dengan sentuhan. HP %s pulih %d.", n, friend.Hero.Name, friend.heal(cost))
+		g.event("good", "%s lays on hands. %s regains %d HP.", "%s nyembuhin pakai sentuhan. HP %s pulih %d.", n, friend.Hero.Name, friend.heal(cost))
 	case "sorcery":
 		s.Effects.add(Effect{ID: "sorcery"})
-		g.event("", "Magic crackles around %s.", "Sihir berkobar di sekeliling %s.", n)
+		g.event("", "Magic crackles around %s.", "Sihir meletup-letup di sekitar %s.", n)
 	case "fist", "focus":
 		blows := map[string]int{"fist": 1, "focus": 2}[a.ID]
 		for range blows {
 			g.strikeAgain(s, target, sh.melee()) // a monk's first weapon is the unarmed strike
 		}
 	case "spark":
-		g.event("good", "%s channels a divine spark. %s regains %d HP.", "%s menyalurkan percikan suci. HP %s pulih %d.", n, friend.Hero.Name, friend.heal(d(8)+sh.Mods["wis"]))
+		g.event("good", "%s channels a divine spark. %s regains %d HP.", "%s ngasih percikan suci. HP %s pulih %d.", n, friend.Hero.Name, friend.heal(d(8)+sh.Mods["wis"]))
 	case "hide":
-		if ok, _ := g.check(s, "stealth", 15, g.tr("to hide", "untuk bersembunyi"), ""); ok {
+		if ok, _ := g.check(s, "stealth", 15, g.tr("to hide", "buat sembunyi"), ""); ok {
 			s.Effects.add(Effect{ID: "hidden"})
 		}
 	case "breath":
-		g.event("fight", "%s breathes %s!", "%[1]s menyemburkan napas naga!", n, sh.Breath)
+		g.event("fight", "%s breathes %s!", "%[1]s nyemburin napas naga!", n, sh.Breath)
 		dmg, dc := roll(fmt.Sprintf("%dd10", breathDice(h)), false), 8+sh.Mods["con"]+sh.Prof
 		for _, x := range g.standing() {
 			if area.hits(x.ID) {
@@ -1335,13 +1335,13 @@ func (g *Party) useAbility(s *Seat, act Action) error {
 			if f.save("dex", dc) {
 				v /= 2
 			}
-			g.event("", "%s takes %d damage.", "%s menerima %d kerusakan.", f.Name, v)
+			g.event("", "%s takes %d damage.", "%s kena %d damage.", f.Name, v)
 			g.hurtFoe(f, v, sh.Breath)
 		}
 	case "rush":
 		s.Temp = max(s.Temp, sh.Prof)
 		g.Combat.Turn.Steps += sh.Speed
-		g.event("", "%s rushes with adrenaline and gains %d temporary HP.", "Adrenalin %s terpacu dan memberi %d HP sementara.", n, sh.Prof)
+		g.event("", "%s rushes with adrenaline and gains %d temporary HP.", "Adrenalin %s naik, dapet %d HP sementara.", n, sh.Prof)
 	}
 	return nil
 }
@@ -1363,9 +1363,9 @@ func (g *Party) drinkPotion(s *Seat, target string) error {
 	s.Hero.Potions--
 	n := x.heal(roll("2d4+2", false))
 	if x == s {
-		g.event("good", "%s drinks a healing potion and regains %d HP.", "%s meminum ramuan penyembuh dan memulihkan %d HP.", s.Hero.Name, n)
+		g.event("good", "%s drinks a healing potion and regains %d HP.", "%s minum ramuan penyembuh dan pulih %d HP.", s.Hero.Name, n)
 	} else {
-		g.event("good", "%s gives %s a healing potion. They regain %d HP.", "%s memberi %s ramuan penyembuh dan memulihkan %d HP.", s.Hero.Name, x.Hero.Name, n)
+		g.event("good", "%s gives %s a healing potion. They regain %d HP.", "%s ngasih %s ramuan penyembuh, pulih %d HP.", s.Hero.Name, x.Hero.Name, n)
 	}
 	return nil
 }
@@ -1509,7 +1509,7 @@ func (g *Party) rest(long bool) error {
 			g.Rests.Long++
 		}
 		g.sleep()
-		g.event("good", "The party takes a long rest. Everything is restored.", "Rombongan beristirahat semalaman. Semuanya pulih.")
+		g.event("good", "The party takes a long rest. Everything is restored.", "Kalian istirahat semalaman. Semuanya pulih.")
 		return nil
 	}
 	if g.Rests.Short >= 3 {
@@ -1547,7 +1547,7 @@ func (g *Party) rest(long bool) error {
 			}
 		}
 	}
-	g.event("good", "The party takes a short rest and patches up.", "Rombongan beristirahat sebentar dan merawat luka.")
+	g.event("good", "The party takes a short rest and patches up.", "Kalian istirahat sebentar sambil ngobatin luka.")
 	return nil
 }
 
@@ -1594,7 +1594,7 @@ func (g *Party) claim() bool {
 	if p.Loot.Item != "" {
 		g.Seats[0].Hero.Items = append(g.Seats[0].Hero.Items, p.Loot.Item)
 	}
-	g.event("good", "Found: %s.", "Ditemukan: %s.", p.Loot.list(g.Game))
+	g.event("good", "Found: %s.", "Dapet: %s.", p.Loot.list(g.Game))
 	return true
 }
 
@@ -1638,7 +1638,7 @@ func (g *Party) Leave(s *Seat) {
 	}
 	g.endConc(s)
 	g.Seats = slices.DeleteFunc(g.Seats, func(x *Seat) bool { return x == s })
-	g.announce("", "%s leaves the party.", "%s meninggalkan rombongan.", s.Hero.Name)
+	g.announce("", "%s leaves the party.", "%s udah nggak ikut main lagi.", s.Hero.Name)
 	if len(g.Seats) == 0 {
 		g.Parties = slices.DeleteFunc(g.Parties, func(p *Party) bool { return p == g })
 		return

@@ -19,6 +19,9 @@ import (
 //go:embed narrator.txt
 var instructions string
 
+//go:embed casual.txt
+var casual string // how Indonesian should sound
+
 // Narrate asks an AI for the story. It calls tools as it goes, and tell with each
 // part of the story: many times while the part grows, then once with done.
 type Narrate func(ctx context.Context, system, prompt string, tools []Tool, tell func(part string, done bool)) error
@@ -37,7 +40,7 @@ func (g *Party) systemPrompt() string {
 	a, b := g.Adventure, &strings.Builder{}
 	fmt.Fprintf(b, "%s\nWrite all narration and options in %s. Keep tool arguments that are ids in English.", instructions, g.Lang)
 	if g.Lang == Indonesian {
-		b.WriteString(" Write the everyday Indonesian that friends speak, not translated English and not Malay. Use only real, correctly spelled words. Players may write casual or slang Indonesian: understand it, and let the people in the world speak warmly and informally. An example of the tone only, never of the content: “Kabut masih tebal di The Old Quarry waktu Wren menarik busurnya. Wus! Panahnya kena bahu serigala yang paling besar, dan serigala itu mundur sambil menggeram. Temannya belum kabur, malah pelan-pelan mendekati Borin. Mau bagaimana sekarang?”")
+		b.WriteString("\n\n" + casual)
 	}
 	fmt.Fprintf(b, "\n\n<private_notes>\nAdventure: %s\nGoal the players know: %s\nThe truth: %s\nHow it ends: %s\nPlaces:\n", a.Title, a.Goal, a.Secret, a.Ending)
 	for _, p := range a.Places {
@@ -199,7 +202,11 @@ func (g *Party) userPrompt(now string) string {
 	if fresh != nil {
 		fmt.Fprintf(b, "<events_to_narrate>\n%s\n</events_to_narrate>\n\n", strings.Join(fresh, "\n"))
 	}
-	fmt.Fprintf(b, "%s\n\nWrite the narration in %s, and finish with the OPTIONS line.", now, g.Lang)
+	lang := g.Lang
+	if lang == Indonesian {
+		lang = "casual spoken Indonesian (nggak, udah, lagi, aja), even where the story so far sounds formal"
+	}
+	fmt.Fprintf(b, "%s\n\nWrite the narration in %s, and finish with the OPTIONS line.", now, lang)
 	return b.String()
 }
 
@@ -324,7 +331,7 @@ func (g *Party) tools(actor *Seat) []Tool {
 			}
 			if dmg > 0 {
 				dmg = g.hurtHero(s, dmg, in.DamageType, why)
-				g.event("bad", "%s takes %d damage.", "%s menerima %d kerusakan.", s.Hero.Name, dmg)
+				g.event("bad", "%s takes %d damage.", "%s kena %d damage.", s.Hero.Name, dmg)
 			}
 			return "", nil
 		})
@@ -337,7 +344,7 @@ func (g *Party) tools(actor *Seat) []Tool {
 					f.HP = min(f.Max, f.HP+n)
 					return fmt.Sprintf("%s now has %d HP.", f.Name, f.HP), nil
 				}
-				g.event("", "%s takes %d damage (%s).", "%s menerima %d kerusakan (%s).", f.Name, n, why)
+				g.event("", "%s takes %d damage (%s).", "%s kena %d damage (%s).", f.Name, n, why)
 				g.hurtFoe(f, n, cmp.Or(in.Type, "bludgeoning"))
 				return "", nil
 			}
@@ -346,10 +353,10 @@ func (g *Party) tools(actor *Seat) []Tool {
 				return "", err
 			}
 			if in.Kind == "heal" {
-				g.event("good", "%s regains %d HP.", "%s memulihkan %d HP.", s.Hero.Name, s.heal(n))
+				g.event("good", "%s regains %d HP.", "HP %s pulih %d.", s.Hero.Name, s.heal(n))
 			} else {
 				n = g.hurtHero(s, n, in.Type, why)
-				g.event("bad", "%s takes %d damage (%s).", "%s menerima %d kerusakan (%s).", s.Hero.Name, n, why)
+				g.event("bad", "%s takes %d damage (%s).", "%s kena %d damage (%s).", s.Hero.Name, n, why)
 			}
 			return "", nil
 		})
@@ -371,7 +378,7 @@ func (g *Party) tools(actor *Seat) []Tool {
 			}
 			if in.Condition == "flees" {
 				f.Fled = true
-				g.event("good", "%s is out of the fight.", "%s keluar dari pertarungan.", f.Name)
+				g.event("good", "%s is out of the fight.", "%s udah nggak ikut bertarung.", f.Name)
 			} else {
 				g.condition(f, Effect{ID: in.Condition, Once: true, DC: 12})
 			}
@@ -414,7 +421,7 @@ func (g *Party) tools(actor *Seat) []Tool {
 				g.Cleared = append(g.Cleared, here)
 			}
 			xp /= len(g.Seats)
-			g.event("good", "Solved: %s. Everyone gains %d XP.", "Teratasi: %s. Semua mendapat %d XP.", strings.TrimRight(cut(in.How, 100), "."), xp)
+			g.event("good", "Solved: %s. Everyone gains %d XP.", "Beres: %s. Semua dapet %d XP.", strings.TrimRight(cut(in.How, 100), "."), xp)
 			g.giveXP(xp)
 			return "", nil
 		})
@@ -473,13 +480,13 @@ func (g *Party) tools(actor *Seat) []Tool {
 					return "", errors.New("Their pack is full.")
 				}
 				h.Items = append(h.Items, item)
-				g.event("good", "%s receives %s.", "%s menerima %s.", h.Name, item)
+				g.event("good", "%s receives %s.", "%s dapet %s.", h.Name, item)
 			}
 			h.Gold += gold
 			if gold > 0 {
-				g.event("good", "%s gains %d gold.", "%s mendapat %d emas.", h.Name, gold)
+				g.event("good", "%s gains %d gold.", "%s dapet %d emas.", h.Name, gold)
 			} else if gold < 0 {
-				g.event("", "%s pays %d gold.", "%s membayar %d emas.", h.Name, -gold)
+				g.event("", "%s pays %d gold.", "%s bayar %d emas.", h.Name, -gold)
 			}
 			return "", nil
 		})
@@ -561,7 +568,7 @@ func (g *Party) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, o
 	case "begin":
 		now = opening
 	case "join":
-		g.event("good", "%s joins the party.", "%s bergabung dengan rombongan.", who)
+		g.event("good", "%s joins the party.", "%s ikut gabung.", who)
 		now = fmt.Sprintf("Bring %s into the scene in a natural way, in a few sentences.", who)
 	case "retry":
 		now = opening
