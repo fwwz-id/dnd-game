@@ -190,6 +190,9 @@ func TestSheet(t *testing.T) {
 	if s := NewSheet(h, Effects{{ID: "magearmor"}}); s.SpellDC != 13 || !slices.Equal(s.Slots, []int{4, 2}) || s.AC != 14 || !s.knows("magic-missile") || len(h.Spells) != 6 {
 		t.Errorf("wizard: DC %d, slots %v, AC %d, spells %v", s.SpellDC, s.Slots, s.AC, h.Spells)
 	}
+	if d := hero(t, "dragonborn", "sorcerer", "criminal", 0).describe(); !strings.Contains(d, "Black (acid) Dragonborn") {
+		t.Errorf("the narrator does not learn the colour: %s", d)
+	}
 }
 
 func TestBuildHeroRejectsCheating(t *testing.T) {

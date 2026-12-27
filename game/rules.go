@@ -562,8 +562,11 @@ func (h *Hero) nextSpell(top int) string {
 
 func (h *Hero) describe() string {
 	name := rules.Species[h.Species].Name
-	if h.Species == "elf" || h.Species == "gnome" {
+	switch h.Species {
+	case "elf", "gnome":
 		name = h.lineage().Name
+	case "dragonborn": // the narrator needs the colour of the scales
+		name = h.lineage().Name + " " + name
 	}
 	return name + " " + strings.ToLower(rules.Classes[h.Cls].Name)
 }
