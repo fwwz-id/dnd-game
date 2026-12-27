@@ -59,7 +59,8 @@ Without a narrator the game runs with a simple practice narrator that only knows
 | `room.go` | Live games: one action at a time, sent to every player as it happens |
 | `narrator.go` | Talks to the AI service |
 | `store.go` | The SQLite file |
-| `web/src/*.tsx`, `style.css` | The screens and drawings, in TypeScript with Preact |
+| `web/src/*.tsx`, `style.css` | The screens, in TypeScript with Preact. Colours and fonts of the four looks are at the top of `style.css` |
+| `web/src/heroes.ts`, `world.ts` | The drawings of heroes, monsters, places and maps in all four looks |
 | `web/src/rules.ts` | The rules data with its types, and suggestions for new heroes |
 | `web/src/text.ts` | Every translation and explanation. Write screens in English with `` t`...` ``, then add the Indonesian here; a test lists what is missing |
 | `web/src/api.ts` | Talks to the server |
