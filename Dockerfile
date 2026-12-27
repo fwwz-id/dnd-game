@@ -1,11 +1,14 @@
-FROM node:22-slim
-WORKDIR /app
-COPY package*.json ./
-RUN npm ci --omit=dev
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
 COPY . .
-ENV DB_FILE=/data/game.db PORT=3000
-RUN mkdir /data && chown node /data
-USER node
-VOLUME /data
-EXPOSE 3000
-CMD ["npm", "start"]
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/dungeon-night . && mkdir /out/data
+
+FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=build /out/dungeon-night /
+COPY --from=build --chown=65532:65532 /out/data /data
+USER 65532:65532
+ENV ADDR=:3000 DB_FILE=/data/game.db
+ENTRYPOINT ["/dungeon-night"]
