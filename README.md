@@ -16,6 +16,8 @@ The game now answers on http://127.0.0.1:3000, for this computer only. To open i
 
 Then run `sudo systemctl reload caddy`. To update the game, run `git pull && docker compose up -d --build`. A turn in progress is finished first.
 
+The live game does this by itself: after each merge to `main`, [GitHub](.github/workflows/deploy.yml) runs the tests and then has the server run `deploy.sh`. If the tests or the build fail, the running version stays up.
+
 Everything is saved in one SQLite file in the `data` volume. To back it up:
 
     docker run --rm -v dungeon-night_data:/data -v "$PWD":/backup alpine tar czf /backup/game-backup.tgz /data
