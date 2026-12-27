@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -85,12 +86,18 @@ func heroLine(s *Seat) string {
 	for _, k := range AbilityKeys {
 		mods = append(mods, k+" "+signed(sh.Mods[k]))
 	}
-	for _, a := range sh.Attacks {
-		if a.ID != "unarmed" {
-			carries = append(carries, a.Name)
+	for _, k := range sh.Kit {
+		switch _, armor := rules.Armor[k.ID]; {
+		case k.ID == "unarmed":
+		case k.On && armor:
+			carries = append(carries, k.Name+" (worn)")
+		case k.On:
+			carries = append(carries, k.Name+" (in hand)")
+		default:
+			carries = append(carries, k.Name)
 		}
 	}
-	carries = append(append(carries, sh.ArmorName, fmt.Sprintf("%d healing potion(s)", h.Potions), fmt.Sprintf("%d gold", h.Gold)), h.Items...)
+	carries = append(append(carries, fmt.Sprintf("%d healing potion(s)", h.Potions), fmt.Sprintf("%d gold", h.Gold)), h.Items...)
 	for _, id := range slices.Concat(sh.Cantrips, sh.Spells) {
 		magic = append(magic, rules.Spells[id].Name)
 	}
@@ -120,6 +127,9 @@ func (e *Entry) line() string {
 	case "narration":
 		return "Narrator: " + e.Text
 	case "say":
+		if e.With != "" {
+			return e.Who + " (player, using " + e.With + "): " + e.Text
+		}
 		return e.Who + " (player): " + e.Text
 	case "event", "roll":
 		return "[" + e.Text + "]"
@@ -221,7 +231,7 @@ type Tool struct {
 
 // args holds the inputs of every tool.
 type args struct {
-	Hero, Skill, Why, Mode, Ability, Damage, Target, Kind, Dice, Type, Spell, Foe, Condition, How, Place, Heroes, Item, Fact, Outcome, Epilogue string
+	Hero, Skill, Why, Mode, Ability, Damage, Target, Kind, Dice, Type, Spell, Foe, Condition, How, Place, Heroes, Item, Gear, Fact, Outcome, Epilogue string
 
 	DC, Gold, Minutes Num
 	DamageType        string `json:"damage_type"`
@@ -467,20 +477,23 @@ func (g *Party) tools(actor *Seat) []Tool {
 			}
 			return "", nil
 		})
-	add("give_item", "Give a hero a small story item, or a little gold, that came from the scene. Use negative gold when they pay.",
-		schema{"hero": text("Hero id"), "item": text("Item name, or empty"), "gold": num("Gold, from -200 to 25")}, []string{"item", "gold"},
+	add("give_item", "Give a hero a small story item, a weapon or armor, or a little gold, that came from the scene. Use negative gold when they pay.",
+		schema{"hero": text("Hero id"), "item": text("Item name, or empty"), "gear": oneOf("What the item counts as, when heroes can fight with it or wear it", append(slices.Sorted(maps.Keys(gearNames)), "none")...), "gold": num("Gold, from -200 to 25")}, []string{"item", "gear", "gold"},
 		func(in args) (string, error) {
 			s, err := hero(in.Hero)
 			if err != nil {
 				return "", err
 			}
 			h, item, gold := s.Hero, cut(in.Item, 60), max(-s.Hero.Gold, min(25, int(in.Gold)))
-			if item != "" {
-				if len(h.Items) > 24 {
+			if in.Gear == "none" {
+				in.Gear = ""
+			}
+			if item = cmp.Or(item, gearNames[in.Gear]); item != "" {
+				if h.full() {
 					return "", errors.New("Their pack is full.")
 				}
-				h.Items = append(h.Items, item)
-				g.event("good", "%s receives %s.", "%s dapet %s.", h.Name, item)
+				item = h.receive(item, in.Gear)
+				g.log(Entry{T: "event", Tone: "good", Fresh: true, With: item, Text: g.tr("%s receives %s.", "%s dapet %s.", h.Name, item)})
 			}
 			h.Gold += gold
 			if gold > 0 {
@@ -488,6 +501,20 @@ func (g *Party) tools(actor *Seat) []Tool {
 			} else if gold < 0 {
 				g.event("", "%s pays %d gold.", "%s bayar %d emas.", h.Name, -gold)
 			}
+			return "", nil
+		})
+	add("take_item", "Take one thing out of a hero’s pack when it is used up, lost, broken or handed to someone who is not a hero.",
+		schema{"hero": text("Hero id"), "item": text("Its name, exactly as on their sheet")}, nil,
+		func(in args) (string, error) {
+			s, err := hero(in.Hero)
+			if err != nil {
+				return "", err
+			}
+			name, _, err := s.Hero.remove(in.Item)
+			if err != nil {
+				return "", err
+			}
+			g.log(Entry{T: "event", Fresh: true, With: name, Text: g.tr("%s no longer has %s.", "%s udah nggak punya %s.", s.Hero.Name, name)})
 			return "", nil
 		})
 	add("rest", "The party rests. A short rest is an hour, a long rest is a night and needs somewhere safe.",
@@ -564,6 +591,9 @@ func (g *Party) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, o
 	if (act.Type == "move" || act.Type == "rest") && g.Combat == nil && !g.isTurn(s) {
 		return bad("Wait for your turn.")
 	}
+	if act.Type == "say" && act.Skill == "stealth" && g.Combat != nil {
+		act = Action{Type: "ability", ID: "hide"} // the rules have an action for that
+	}
 	switch act.Type {
 	case "begin":
 		now = opening
@@ -613,16 +643,20 @@ func (g *Party) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, o
 		now = "It is now " + g.clock(g.At) + ". Narrate the rest briefly. Something small may happen, but do not undo its benefits."
 	case "say":
 		switch {
-		case act.Text == "":
+		case act.Text == "" && act.Skill == "" && act.Item == "":
 			return bad("Say or do something first.")
 		case s.HP <= 0:
 			return bad("%s is unconscious.", who)
 		case !g.isTurn(s):
 			return bad("Wait for your turn.")
 		}
-		g.log(Entry{T: "say", Who: who, Text: act.Text})
+		with, how, err := g.using(s, act)
+		if err != nil {
+			return err
+		}
+		g.log(Entry{T: "say", Who: who, Text: act.Text, With: with})
 		improvised = g.Combat != nil
-		now = fmt.Sprintf("<player_action hero=%q id=%q>%s</player_action>\n", noTags.Replace(who), s.ID, act.Text)
+		now = fmt.Sprintf("<player_action hero=%q id=%q>%s</player_action>\n%s", noTags.Replace(who), s.ID, act.Text, how)
 		if improvised {
 			now += "This is an improvised action in the fight. Resolve it with tools, call finish_turn, then narrate."
 		} else {
@@ -754,7 +788,7 @@ func (g *Party) practice(s *Seat, act Action, improvised bool) {
 			threat()
 		}
 	case improvised:
-		g.check(s, "acrobatics", 12, "a daring move", "")
+		g.check(s, cmp.Or(act.Skill, "acrobatics"), 12, "a daring move", "")
 		g.endTurn()
 	case act.Type == "say":
 		key := "check:" + p.ID
@@ -764,7 +798,7 @@ func (g *Party) practice(s *Seat, act Action, improvised bool) {
 			say("Nothing new turns up here. The path onward is waiting.")
 		} else {
 			g.Done = append(g.Done, key)
-			if ok, _ := g.check(s, p.Check.Skill, int(p.Check.DC), "at "+p.Name, ""); !ok {
+			if ok, _ := g.check(s, cmp.Or(act.Skill, p.Check.Skill), int(p.Check.DC), "at "+p.Name, ""); !ok {
 				say(p.Check.Lose)
 				threat()
 			} else {

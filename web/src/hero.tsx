@@ -18,5 +18,5 @@ export function HeroSheet({ id }: { id: string }) {
         <h3>{t`Skills`}</h3><ul class="cols">{SKILL_KEYS.map(k => <li key={k} class={s.trained.includes(k) ? 'on' : ''}><span>{t(SKILLS[k][0])}</span><span>{signed(s.skills[k])}</span></li>)}</ul>
         {magic.length > 0 && <><h3>{t`Magic`}</h3><ul class="list">{magic.map(m => <li key={m.name}><b>{m.name}</b>{m.level > 0 && ` (${t`level ${m.level}`})`}: {spellText(m)}</li>)}</ul></>}
         <h3>{t`Traits and features`}</h3><ul class="list">{SPECIES[h.species].traits.map(x => <li key={x}>{t(x)}</li>)}{[...s.features, background.feat].map(f => <Feature key={f} name={f} />)}</ul>
-        <h3>{t`Pack`}</h3><p>{[s.armorName, ...h.items].map(x => t(x)).join(', ')}</p><br /><button class="btn" onClick={() => { picked.hero = id; go('choose'); }}>{t`Start an adventure with ${h.name}`}</button></div></div></div>;
+        <h3>{t`Pack`}</h3><p>{[...s.kit.filter(k => k.id !== 'unarmed').map(k => k.name), ...h.items].map(x => t(x)).join(', ')}</p><br /><button class="btn" onClick={() => { picked.hero = id; go('choose'); }}>{t`Start an adventure with ${h.name}`}</button></div></div></div>;
 }

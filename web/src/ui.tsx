@@ -62,10 +62,10 @@ function open(content: (close: (value: string) => void) => ComponentChildren) {
 export const confirm = (title: string, text: string, yes: string) => open(close => <><h2>{title}</h2><p>{text}</p><div class="row"><button class="btn" onClick={() => close('yes')}>{yes}</button><button class="link" onClick={() => close('')}>{t`Cancel`}</button></div></>);
 export type Choice = [value: string, name: string, note: string, off?: boolean];
 export const menu = (title: string, items: Choice[]) => open(close => <><h2>{title}</h2><div class="moves">{items.map(([value, name, note, off]) => <button key={value} disabled={off} onClick={() => close(value)}>{name}<small>{note}</small></button>)}</div><div class="row"><button class="link" onClick={() => close('')}>{t`Cancel`}</button></div></>);
-/** Asks for a line of text. Null when cancelled, '' when left empty. */
-export async function askText(title: string, label: string, yes: string) {
-  let text = '';
-  const answer = await open(close => <><h2>{title}</h2><label><span>{label}</span><textarea rows={2} maxLength={300} onInput={e => { text = e.currentTarget.value; }} /></label><div class="row"><button class="btn" onClick={() => close('yes')}>{yes}</button><button class="link" onClick={() => close('')}>{t`Cancel`}</button></div></>);
+/** Asks for a line of text, or for a number from 1 to `most`. Null when cancelled, '' when left empty. */
+export async function askText(title: string, label: string, yes: string, most?: number) {
+  let text = ''; const onInput = (e: { currentTarget: { value: string } }) => { text = e.currentTarget.value; };
+  const answer = await open(close => <><h2>{title}</h2><label><span>{label}</span>{most ? <input type="number" inputMode="numeric" min={1} max={most} onInput={onInput} /> : <textarea rows={2} maxLength={300} onInput={onInput} />}</label><div class="row"><button class="btn" onClick={() => close('yes')}>{yes}</button><button class="link" onClick={() => close('')}>{t`Cancel`}</button></div></>);
   return answer && text;
 }
 

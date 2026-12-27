@@ -63,6 +63,9 @@ func (g *Game) Loaded(data []byte) error {
 		}
 		g.Parties = []*Party{p}
 	}
+	for _, s := range g.Everyone() {
+		s.Hero.Outfit()
+	}
 	for _, p := range g.Parties {
 		p.Game, p.Busy, p.Roll = g, false, nil
 		if c := p.Combat; c != nil && c.Map == nil { // saved before fights had a board

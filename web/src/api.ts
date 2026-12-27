@@ -17,9 +17,9 @@ export type Area = { at: number; cells: number[]; hits: string[] };
 export type Board = { reach: { at: number; cost: number; via: number[]; /** Foes that may hit once on the way. */ risk?: string[] }[]; aims: Record<string, Record<string, Aim>>; areas: Record<string, Area[] | null>; /** Friends close enough to touch. */ near: string[] | null };
 export type Entry = { id: number } & (
   | { t: 'narration'; text: string }
-  | { t: 'say'; who: string; text: string }
+  | { t: 'say'; who: string; text: string; /** The skill or thing they use. */ with?: string }
   | { t: 'roll'; who: string; label: string; why?: string; rolls: number[]; pick: number; bonus: number; total: number; dc: number; ok: boolean; adv: number; crit?: boolean; attack?: boolean; dmg?: number }
-  | { t: 'event' | 'error'; text: string; tone?: string });
+  | { t: 'event' | 'error'; text: string; tone?: string; /** A thing named in the text, to translate. */ with?: string });
 /** Heroes who are together. Times are minutes since the first midnight of the story. */
 export type Group = { heroes: ({ id: string; player: string } & Pick<Hero, 'name' | 'species' | 'cls' | 'look'>)[]; place: string; at: number; busy: boolean; fighting: boolean; /** Minutes on foot from the player. */ away: number; /** Too far back in time: the player waits for them before travelling or resting. */ behind: boolean };
 /** A trip the player's group could make now. */

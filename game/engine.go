@@ -82,8 +82,9 @@ type Turn struct {
 	Cast    bool   `json:"cast"`
 	Savage  bool   `json:"savage"`
 	Giant   bool   `json:"giant"`
-	Steps   int    `json:"steps"` // squares left to walk
-	Free    bool   `json:"free"`  // walks away without being hit
+	Steps   int    `json:"steps"`  // squares left to walk
+	Free    bool   `json:"free"`   // walks away without being hit
+	Handed  bool   `json:"handed"` // has handed something over, which is free once a turn
 }
 
 type Order struct {
@@ -120,6 +121,7 @@ type Entry struct {
 	Text  string   `json:"text"`
 	Who   string   `json:"who,omitzero"`
 	Tone  string   `json:"tone,omitzero"`
+	With  string   `json:"with,omitzero"`  // the skill or thing it is about. The screens translate it, also inside the text
 	Fresh bool     `json:"fresh,omitzero"` // the narrator has not told it yet
 	For   []string `json:"for,omitempty"`  // the players who were there; empty means everyone
 	*Roll
@@ -426,7 +428,7 @@ func (g *Party) check(s *Seat, skill string, dc int, why, mode string) (bool, er
 	} else {
 		return false, bad("Unknown skill or ability: %s", skill)
 	}
-	r := g.roll(s, Waiting{Label: label, Why: why, Bonus: bonus, DC: clamp(dc, 5, 30)}, mode == "advantage" || (s.Effects.has("rage") && ability == "str"), mode == "disadvantage" || s.Effects.has("poisoned"))
+	r := g.roll(s, Waiting{Label: label, Why: why, Bonus: bonus, DC: clamp(dc, 5, 30)}, mode == "advantage" || (s.Effects.has("rage") && ability == "str"), mode == "disadvantage" || s.Effects.has("poisoned") || (skill == "stealth" && sh.noisy))
 	extra := ""
 	if r.Total < r.DC && s.Inspired {
 		b := d(6)
@@ -782,6 +784,9 @@ type Action struct {
 	Alone  bool   `json:"alone"` // moves without the rest of the party
 	Kind   string `json:"kind"`  // of rest
 	Manual bool   `json:"manual"`
+	Skill  string `json:"skill"`  // to do what Text says
+	Item   string `json:"item"`   // from the pack, by name
+	Amount int    `json:"amount"` // of gold
 }
 
 // ally finds a friend to help, or the hero themselves.
@@ -1244,7 +1249,7 @@ func (g *Party) useAbility(s *Seat, act Action) error {
 	case "breath":
 		area, err = g.area(s, "cone", 0, act.At)
 	case "fist", "focus", "help":
-		target, err = g.target(s, act.Target, sh.melee())
+		target, err = g.target(s, act.Target, sh.fist)
 	case "spark":
 		err = g.touches(s, friend, 6)
 	case "inspire":
@@ -1311,7 +1316,7 @@ func (g *Party) useAbility(s *Seat, act Action) error {
 	case "fist", "focus":
 		blows := map[string]int{"fist": 1, "focus": 2}[a.ID]
 		for range blows {
-			g.strikeAgain(s, target, sh.melee()) // a monk's first weapon is the unarmed strike
+			g.strikeAgain(s, target, sh.fist)
 		}
 	case "spark":
 		g.event("good", "%s channels a divine spark. %s regains %d HP.", "%s ngasih percikan suci. HP %s pulih %d.", n, friend.Hero.Name, friend.heal(d(8)+sh.Mods["wis"]))
@@ -1403,6 +1408,10 @@ func (g *Party) heroAct(s *Seat, act Action) (ended, story bool, err error) {
 		err = g.drinkPotion(s, act.Target)
 	case "ability":
 		err = g.useAbility(s, act)
+	case "equip":
+		err = g.equip(s, act.Item)
+	case "give":
+		err = g.give(s, act)
 	case "cast":
 		story, err = g.cast(s, act)
 	case "attack", "walk", "end":
@@ -1592,7 +1601,7 @@ func (g *Party) claim() bool {
 		}
 	}
 	if p.Loot.Item != "" {
-		g.Seats[0].Hero.Items = append(g.Seats[0].Hero.Items, p.Loot.Item)
+		g.Seats[0].Hero.receive(p.Loot.Item, "")
 	}
 	g.event("good", "Found: %s.", "Dapet: %s.", p.Loot.list(g.Game))
 	return true
