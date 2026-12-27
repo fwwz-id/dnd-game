@@ -62,6 +62,11 @@ func load[T any](s *store, query string, args ...any) ([]*T, error) {
 		if err := json.Unmarshal(data, v); err != nil {
 			return nil, err
 		}
+		if g, ok := any(v).(*game.Game); ok {
+			if err := g.Loaded(data); err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, v)
 	}
 	return out, rows.Err()
@@ -134,7 +139,7 @@ func (s *store) saveGame(g *game.Game, heroes bool) error {
 	if _, err := tx.Exec("DELETE FROM seats WHERE code=?", g.Code); err != nil {
 		return err
 	}
-	for _, seat := range g.Seats {
+	for _, seat := range g.Everyone() {
 		if _, err := tx.Exec("INSERT INTO seats VALUES (?,?)", g.Code, seat.ID); err != nil {
 			return err
 		}

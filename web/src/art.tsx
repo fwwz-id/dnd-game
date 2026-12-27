@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef } from 'preact/hooks';
 import type { Game } from './api';
 import { backdrop, hero as figure, type Look, type Style } from './heroes';
+import { isNight, lasting } from './split';
 import { t } from './text';
 import { backdropOf, iconOf, sceneFor } from './scenes';
 import { MAP, building, foe, scene, terrain, vista } from './world';
@@ -48,7 +49,7 @@ export function Standing({ hero, off }: { hero: Look; off: boolean }) {
 export function Backdrop({ g }: { g: Game }) {
   const { places, theme } = g.adventure, here = sceneFor(places.find(p => p.id === g.place)!, theme);
   const art = useMemo(() => backdropOf(here, style, theme), [here, theme, style]);
-  return <Art key={here} art={art} box={[0, 0, 1200, 844]} grid={400} class="room" fill />;
+  return <Art key={here} art={art} box={[0, 0, 1200, 844]} grid={400} class={isNight(g.at) ? 'room night' : 'room'} fill />;
 }
 const ITEMS: [words: RegExp, art: string][] = [
   [/bow\b/, '<path d="M10 6q28 18 0 36M10 6v36M6 24h32m-6-5 6 5-6 5" fill="none" stroke="#c98a4b" stroke-width="4"/>'],
@@ -71,6 +72,7 @@ export const ItemArt = ({ name }: { name: string }) => <Art art={ITEMS.find(([w]
 const ICON = {
   story: 'M4 5q4-2 8 0v14q-4-2-8 0ZM12 5q4-2 8 0v14q-4-2-8 0Z', bag: 'M6 9h12l2 11H4ZM9 9V7q0-3 3-3t3 3v2', skills: 'M12 3l2.600 6 6.400.500-5 4 1.700 6.500L12 16.500 6.300 20 8 13.500 3 9.500 9.400 9Z',
   spells: 'M5 20 15 9M17 3v5M14.500 5.500h5M19 11v3M17.500 12.500h3', map: 'M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2ZM9 4v14M15 6v14', party: 'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM2.500 20q0-7 5.500-7t5.500 7M16 11a2.500 2.500 0 1 0 0-5M16 13q5 0 5.500 7',
+  clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 7v5l4 2',
   back: 'M15 4 7 12l8 8', options: 'M4 6h16M4 12h16M4 18h16',
 };
 export const Icon = ({ of }: { of: keyof typeof ICON }) => <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON[of]} /></svg>;
@@ -80,16 +82,17 @@ export const ThemeArt = ({ theme }: { theme: string }) => <Art art={vista(theme,
 export const D20Art = () => <svg viewBox="0 0 40 44" aria-hidden="true"><path d="M20 1 38 11v22L20 43 2 33V11Z" /><path d="M20 1 9 28h22ZM2 11l7 17-7 5m36-22-7 17 7 5M9 28l11 15 11-15" fill="none" stroke="#0004" stroke-width="1.5" /></svg>;
 
 /** The adventure map. Places you can walk to right now are buttons. */
-export function MapView({ g, canMove, onMove }: { g: Game; canMove: boolean; onMove: (place: string) => void }) {
+export function MapView({ g, canMove, onMove, chosen }: { g: Game; canMove: boolean; onMove: (place: string) => void; chosen?: string }) {
   const { places, theme } = g.adventure, by = new Map(places.map(p => [p.id, p])), here = by.get(g.place)!;
   const at = (p: { x: number; y: number }): [number, number] => [p.x / 100 * MAP.width, p.y / 100 * MAP.height];
-  const ground = useMemo(() => terrain(theme, style, places.map(at), places.flatMap(p => p.links.filter(l => by.has(l) && (p.id < l || !by.get(l)!.links.includes(p.id))).map(l => ({ from: at(p), to: at(by.get(l)!), known: g.seen.includes(p.id) || g.seen.includes(l) })))), [g.code, g.seen.join(), style]);
+  const land = places.filter(p => p.id !== 'camp'); // a camp is not part of the landscape
+  const ground = useMemo(() => terrain(theme, style, land.map(at), land.flatMap(p => p.links.filter(l => (p.id < l || !by.get(l)!.links.includes(p.id))).map(l => ({ from: at(p), to: at(by.get(l)!), known: g.seen.includes(p.id) || g.seen.includes(l) })))), [g.code, g.seen.join(), style]);
   return <div class="map"><Art art={ground} box={[0, 0, MAP.width, MAP.height]} grid={130} />
     {places.map(p => {
-      const now = p.id === g.place, near = here.links.includes(p.id), go = near && canMove, name = p.name || t`Unknown`;
-      return <button key={p.id} class={`spot ${now ? 'here' : g.seen.includes(p.id) ? 'seen' : near ? 'near' : 'far'}`} style={{ left: `${p.x}%`, top: `${p.y}%` }} disabled={!go} onClick={() => onMove(p.id)} aria-label={now ? t`You are at ${name}` : go ? t`Travel to ${name}` : name}>
+      const now = p.id === g.place, near = here.links.includes(p.id), who = g.groups.filter(x => x.place === p.id), road = g.roads?.find(r => r.to === p.id), go = near && canMove, name = p.name || t`Unknown`;
+      return <button key={p.id} class={`spot ${p.id === chosen ? 'chosen' : ''} ${now ? 'here' : g.seen.includes(p.id) ? 'seen' : near ? 'near' : 'far'}`} style={{ left: `${p.x}%`, top: `${p.y}%` }} disabled={!go} onClick={() => onMove(p.id)} aria-label={now ? t`You are at ${name}` : go ? t`Travel to ${name}` : name}>
         {p.name ? <Art art={building(iconOf(sceneFor(p, theme)), style)} box={[-50, -80, 100, 92]} grid={34} class="site" /> : <i class="site">?</i>}
-        {now && <i class="crew">{g.seats.slice(0, 5).map(s => <Portrait key={s.id} hero={s.hero} size={26} />)}</i>}<span>{g.cleared.includes(p.id) && '✓ '}{name}</span>
+        {who.map(x => <i key={x.heroes[0].id} class={`crew ${now ? '' : 'other'}`}>{x.heroes.slice(0, 5).map(h => <Portrait key={h.id} hero={h} size={30} />)}{x.fighting && <em>!</em>}</i>)}<span>{g.cleared.includes(p.id) && '✓ '}{p.id === 'camp' ? t`Camp` : name}{road && <small>{lasting(road.minutes)}</small>}</span>
       </button>;
     })}
   </div>;

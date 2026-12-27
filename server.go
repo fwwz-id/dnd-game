@@ -164,11 +164,19 @@ func (a *app) freeHero(u user, id string) (*game.Hero, error) {
 		return nil, err
 	}
 	for _, g := range games {
-		if s, err := g.Seat(u.ID); err == nil && s.Hero.ID == id && g.Status == "playing" {
+		if _, s, err := g.Find(u.ID); err == nil && s.Hero.ID == id && g.Status == "playing" {
 			return nil, fail(400, "This hero is already on an adventure. Finish or leave it first.")
 		}
 	}
 	return h, nil
+}
+
+func placeOf(g *game.Game, player string) string {
+	p, _, err := g.Find(player)
+	if err != nil {
+		return ""
+	}
+	return p.PlaceName()
 }
 
 func newCode() string {
@@ -392,8 +400,8 @@ func (a *app) routes(static fs.FS) http.Handler {
 		games, err := a.store.games(u.ID)
 		out := make([]gameCard, len(games))
 		for i, g := range games {
-			out[i] = gameCard{Code: g.Code, Title: g.Title, Theme: g.Adventure.Theme, Status: g.Status, Place: g.PlaceName(), Updated: g.Updated}
-			for _, s := range g.Seats {
+			out[i] = gameCard{Code: g.Code, Title: g.Title, Theme: g.Adventure.Theme, Status: g.Status, Place: placeOf(g, u.ID), Updated: g.Updated}
+			for _, s := range g.Everyone() {
 				h := s.Hero
 				out[i].Heroes = append(out[i].Heroes, heroCard{h.Name, h.Species, h.Cls, h.Look, h.Level, s.ID == u.ID})
 			}
@@ -432,7 +440,7 @@ func (a *app) routes(static fs.FS) http.Handler {
 			}
 			g.Code = newCode()
 		}
-		g.Stuck = true // until the opening is told, so a restart in between offers to try again
+		g.Parties[0].Stuck = true // until the opening is told, so a restart in between offers to try again
 		if err := a.store.saveGame(g, false); err != nil {
 			return nil, err
 		}
@@ -440,10 +448,13 @@ func (a *app) routes(static fs.FS) http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		if err := r.take(); err != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		p, seat, err := r.take(u.ID)
+		if err != nil {
 			return nil, err
 		}
-		a.later(r, u, r.game.Seats[0], "begin")
+		a.later(r, u, p, seat, "begin")
 		return map[string]string{"code": g.Code}, nil
 	})
 	// member finds the room of a game the player sits in.
@@ -459,7 +470,7 @@ func (a *app) routes(static fs.FS) http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		a.stream(w, r, room)
+		a.stream(w, r, room, u.ID)
 		return nil, nil
 	})
 	api("POST games/{code}/join", func(_ http.ResponseWriter, r *http.Request, u user, read func(any) error) (any, error) {
@@ -485,46 +496,54 @@ func (a *app) routes(static fs.FS) http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		if err := room.take(); err != nil {
+		room.mu.Lock()
+		defer room.mu.Unlock()
+		g := room.game
+		switch all := g.Everyone(); {
+		case g.Status != "playing":
+			return nil, fail(400, "That adventure has ended.")
+		case len(all) == 0:
+			return nil, fail(404, "No game with that code.")
+		case len(all) >= 5:
+			return nil, fail(400, "That party is full.")
+		}
+		// While they are split up, a newcomer joins the first party with a quiet moment.
+		i := slices.IndexFunc(g.Parties, func(p *game.Party) bool { return !p.Busy && p.Combat == nil })
+		if i < 0 {
+			if slices.ContainsFunc(g.Parties, func(p *game.Party) bool { return p.Busy }) {
+				return nil, fail(409, "The narrator is speaking. One moment.")
+			}
+			return nil, fail(400, "They are in the middle of a fight. Join when it is over.")
+		}
+		p, seat := g.Parties[i], game.NewSeat(h, u.ID, u.Name)
+		p.Seats = append(p.Seats, seat)
+		if err := a.store.saveGame(g, true); err != nil {
+			p.Seats = p.Seats[:len(p.Seats)-1]
 			return nil, err
 		}
-		g := room.game
-		switch {
-		case g.Status != "playing":
-			err = fail(400, "That adventure has ended.")
-		case len(g.Seats) == 0:
-			err = fail(404, "No game with that code.")
-		case len(g.Seats) >= 5:
-			err = fail(400, "That party is full.")
-		case g.Combat != nil:
-			err = fail(400, "They are in the middle of a fight. Join when it is over.")
-		default:
-			seat := game.NewSeat(h, u.ID, u.Name)
-			g.Seats = append(g.Seats, seat)
-			if err = a.store.saveGame(g, true); err == nil {
-				a.later(room, u, seat, "join")
-				return done, nil
-			}
-			g.Seats = g.Seats[:len(g.Seats)-1]
-		}
-		room.publish(true)
-		return nil, err
+		p.Busy = true
+		a.later(room, u, p, seat, "join")
+		return done, nil
 	})
-	// turn takes the room and plays an action for the seat that pick chooses.
-	turn := func(r *http.Request, u user, act game.Action, pick func(*game.Game) (*game.Seat, error)) (any, error) {
+	// turn plays an action for the player, or for the hero of their party that pick chooses.
+	turn := func(r *http.Request, u user, act game.Action, pick func(*game.Party) (*game.Seat, error)) (any, error) {
 		room, err := member(r, u)
 		if err != nil {
 			return nil, err
 		}
-		if err := room.take(); err != nil {
-			return nil, err
-		}
-		seat, err := pick(room.game)
+		room.mu.Lock()
+		defer room.mu.Unlock()
+		p, seat, err := room.take(u.ID)
 		if err != nil {
-			room.publish(true)
 			return nil, err
 		}
-		return empty{}, a.act(room, u, seat, act)
+		if pick != nil {
+			if seat, err = pick(p); err != nil {
+				p.Busy = false
+				return nil, err
+			}
+		}
+		return empty{}, a.act(room, u, p, seat, act)
 	}
 	api("POST games/{code}/act", func(_ http.ResponseWriter, r *http.Request, u user, read func(any) error) (any, error) {
 		var act game.Action
@@ -534,19 +553,19 @@ func (a *app) routes(static fs.FS) http.Handler {
 		if act.Type == "begin" || act.Type == "join" {
 			return nil, fail(400, "Unknown action.")
 		}
-		if act.Type == "roll" { // the turn that waits for it holds the room
+		if act.Type == "roll" { // the turn that waits for it holds the party
 			room, err := member(r, u)
 			if err != nil {
 				return nil, err
 			}
 			return empty{}, room.tap(u.ID)
 		}
-		return turn(r, u, act, func(g *game.Game) (*game.Seat, error) { return g.Seat(u.ID) })
+		return turn(r, u, act, nil)
 	})
 	// Skips a player who put the phone down on their turn. Any party member may do it.
 	api("POST games/{code}/skip", func(_ http.ResponseWriter, r *http.Request, u user, _ func(any) error) (any, error) {
-		return turn(r, u, game.Action{Type: "end"}, func(g *game.Game) (*game.Seat, error) {
-			if s := g.Acting(); s != nil {
+		return turn(r, u, game.Action{Type: "end"}, func(p *game.Party) (*game.Seat, error) {
+			if s := p.Acting(); s != nil {
 				return s, nil
 			}
 			return nil, fail(400, "Nobody to skip.")
@@ -557,27 +576,29 @@ func (a *app) routes(static fs.FS) http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		if err := room.take(); err != nil {
-			return nil, err
-		}
-		defer func() { room.publish(true) }()
-		g := room.game
-		seat, err := g.Seat(u.ID)
+		room.mu.Lock()
+		defer room.mu.Unlock()
+		p, seat, err := room.take(u.ID)
 		if err != nil {
 			return nil, err
 		}
-		if len(g.Seats) == 1 {
+		g := room.game
+		if len(g.Everyone()) == 1 {
+			p.Busy = false
 			if err := a.store.exec("DELETE FROM games WHERE code=?", g.Code); err != nil {
 				return nil, err
 			}
-			g.Seats = nil
+			g.Parties = nil
+			room.publish()
 			a.mu.Lock()
 			delete(a.rooms, g.Code)
 			a.mu.Unlock()
 			return empty{}, nil
 		}
+		defer room.publish()
 		playing := g.Status == "playing"
-		g.Leave(seat)
+		p.Leave(seat)
+		p.Finish()
 		return empty{}, a.store.saveGame(g, playing)
 	})
 

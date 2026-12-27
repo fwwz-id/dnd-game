@@ -33,7 +33,7 @@ func (e *NarratorError) Error() string { return e.Err.Error() }
 
 const lostThread = "The narrator lost the thread. Nothing you did is lost."
 
-func (g *Game) systemPrompt() string {
+func (g *Party) systemPrompt() string {
 	a, b := g.Adventure, &strings.Builder{}
 	fmt.Fprintf(b, "%s\nWrite all narration and options in %s. Keep tool arguments that are ids in English.", instructions, g.Lang)
 	if g.Lang == Indonesian {
@@ -41,7 +41,11 @@ func (g *Game) systemPrompt() string {
 	}
 	fmt.Fprintf(b, "\n\n<private_notes>\nAdventure: %s\nGoal the players know: %s\nThe truth: %s\nHow it ends: %s\nPlaces:\n", a.Title, a.Goal, a.Secret, a.Ending)
 	for _, p := range a.Places {
-		fmt.Fprintf(b, "- %s [id %s] leads to %s. %s", p.Name, p.ID, strings.Join(p.Links, ", "), p.Desc)
+		roads := make([]string, len(p.Links))
+		for i, l := range p.Links {
+			roads[i] = fmt.Sprintf("%s (%d minutes on foot)", l, a.walk(p.ID, l))
+		}
+		fmt.Fprintf(b, "- %s [id %s] leads to %s. %s", p.Name, p.ID, strings.Join(roads, ", "), p.Desc)
 		if len(p.Foes) > 0 {
 			fmt.Fprintf(b, " Prepared encounter: %s.", foeList(p.Foes, func(f Group) string { return fmt.Sprintf("%s (%s)", f.label(), f.Monster) }))
 		}
@@ -49,7 +53,7 @@ func (g *Game) systemPrompt() string {
 			fmt.Fprintf(b, " Suggested check: %s DC %d. Success: %s Failure: %s", c.Skill, c.DC, c.Win, c.Lose)
 		}
 		if p.Loot != (Loot{}) {
-			fmt.Fprintf(b, " Treasure: %s.", p.Loot.list(g))
+			fmt.Fprintf(b, " Treasure: %s.", p.Loot.list(g.Game))
 		}
 		b.WriteByte('\n')
 	}
@@ -120,12 +124,18 @@ func (e *Entry) line() string {
 	return "" // errors are not part of the story
 }
 
-func (g *Game) userPrompt(now string) string {
+func (g *Party) userPrompt(now string) string {
 	var old, fresh []string
 	for _, e := range g.Log {
+		if !g.knows(e) {
+			continue
+		}
 		if e.Fresh {
 			fresh = append(fresh, e.Text)
 		} else if l := e.line(); l != "" {
+			if only := g.witnesses(e); len(only) < len(g.Seats) {
+				l += " (only " + g.nameList(only) + " was there and knows this)"
+			}
 			old = append(old, l)
 		}
 	}
@@ -135,9 +145,13 @@ func (g *Game) userPrompt(now string) string {
 	fmt.Fprintf(b, "<remembered>\n%s\n</remembered>\n\n", cmp.Or(strings.Join(g.Notes, "\n"), "Nothing yet."))
 	var roads []string
 	for _, id := range g.reachable() {
-		roads = append(roads, fmt.Sprintf("%s [%s]", g.place(id).Name, id))
+		roads = append(roads, fmt.Sprintf("%s [%s], %d minutes on foot", g.place(id).Name, id, g.minutes(id)))
 	}
-	fmt.Fprintf(b, "<current_state>\nPlace: %s [id %s]. Reachable: %s.\nPlaces visited: %s. Dangers dealt with at: %s.\n", p.Name, p.ID, cmp.Or(strings.Join(roads, ", "), "nowhere until the fight ends"), strings.Join(g.Seen, ", "), cmp.Or(strings.Join(g.Cleared, ", "), "none"))
+	fmt.Fprintf(b, "<current_state>\nTime: %s. Walked since the last sleep: %d of %d minutes.\n", g.clock(g.At), g.Walked, dayWalk)
+	if g.Camp != nil {
+		b.WriteString(p.Desc + "\n")
+	}
+	fmt.Fprintf(b, "Place: %s [id %s]. Reachable: %s.\nPlaces visited: %s. Dangers dealt with at: %s.\n", p.Name, p.ID, cmp.Or(strings.Join(roads, ", "), "nowhere until the fight ends"), strings.Join(g.Seen, ", "), cmp.Or(strings.Join(g.Cleared, ", "), "none"))
 	if prep := g.prepared(); prep != nil {
 		fmt.Fprintf(b, "Prepared encounter here, not yet triggered: %s.\n", foeList(prep, func(f Group) string { return fmt.Sprintf("%d %s", f.Count, f.label()) }))
 	} else {
@@ -178,6 +192,7 @@ func (g *Game) userPrompt(now string) string {
 		fmt.Fprintf(b, "The adventure is over: %s.\n", g.Status)
 	}
 	b.WriteString("</current_state>\n\n")
+	b.WriteString(g.elsewhere())
 	if fresh != nil {
 		fmt.Fprintf(b, "<events_to_narrate>\n%s\n</events_to_narrate>\n\n", strings.Join(fresh, "\n"))
 	}
@@ -196,11 +211,11 @@ type Tool struct {
 
 // args holds the inputs of every tool.
 type args struct {
-	Hero, Skill, Why, Mode, Ability, Damage, Target, Kind, Dice, Type, Spell, Foe, Condition, How, Place, Item, Fact, Outcome, Epilogue string
+	Hero, Skill, Why, Mode, Ability, Damage, Target, Kind, Dice, Type, Spell, Foe, Condition, How, Place, Heroes, Item, Fact, Outcome, Epilogue string
 
-	DC, Gold   Num
-	DamageType string `json:"damage_type"`
-	Foes       []Group
+	DC, Gold, Minutes Num
+	DamageType        string `json:"damage_type"`
+	Foes              []Group
 }
 
 // read checks the input against the schema, so the AI gets a clear correction.
@@ -223,7 +238,7 @@ func (t Tool) read(input []byte) (in args, err error) {
 	return in, json.Unmarshal(input, &in, json.MatchCaseInsensitiveNames(true))
 }
 
-func (g *Game) tools() []Tool {
+func (g *Party) tools(actor *Seat) []Tool {
 	text := func(description string) schema { return schema{"type": "string", "description": description} }
 	num := func(description string) schema { return schema{"type": "integer", "description": description} }
 	var list []Tool
@@ -237,6 +252,9 @@ func (g *Game) tools() []Tool {
 			if err != nil {
 				return "", err
 			}
+			if g.Status != "playing" && name != "finish_adventure" {
+				return "", errors.New("The adventure is over. Narrate the closing scene.")
+			}
 			from := g.Seq
 			said, err := run(in)
 			if err != nil {
@@ -244,7 +262,7 @@ func (g *Game) tools() []Tool {
 			}
 			out := []string{said}
 			for _, e := range g.Log {
-				if e.ID > from {
+				if e.ID > from && g.knows(e) {
 					out = append(out, e.Text)
 				}
 			}
@@ -387,20 +405,50 @@ func (g *Game) tools() []Tool {
 					xp += rules.Monsters[f.Monster].XP * int(f.Count)
 				}
 			}
-			if slices.Contains(g.Cleared, g.Place) {
+			if here := g.here().ID; slices.Contains(g.Cleared, here) {
 				return "Already settled.", nil
+			} else {
+				g.Cleared = append(g.Cleared, here)
 			}
-			g.Cleared = append(g.Cleared, g.Place)
 			xp /= len(g.Seats)
 			g.event("good", "Solved: %s. Everyone gains %d XP.", "Teratasi: %s. Semua mendapat %d XP.", strings.TrimRight(cut(in.How, 100), "."), xp)
 			g.giveXP(xp)
 			return "", nil
 		})
-	add("move_party", "Move the party to a neighbouring place when their action takes them there.",
-		schema{"place": oneOf("Place id", places...)}, nil,
+	add("move_party", "Move the party to a neighbouring place when their action takes them there. Walking takes time, and a long trip may end in a camp on the way.",
+		schema{"place": oneOf("Place id", places...), "heroes": text("Only when they split up: the ids of the heroes who go, separated by commas. The others stay. Empty means everyone goes")}, []string{"heroes"},
 		func(in args) (string, error) {
-			_, err := g.travel(in.Place)
-			return fmt.Sprintf("Now at %s: %s", g.here().Name, g.here().Desc), err
+			var stay []*Seat
+			if in.Heroes != "" {
+				stay = slices.Clone(g.Seats)
+				for id := range strings.SplitSeq(in.Heroes, ",") {
+					s, err := hero(strings.TrimSpace(id))
+					if err != nil {
+						return "", err
+					}
+					stay = slices.DeleteFunc(stay, func(x *Seat) bool { return x == s })
+				}
+				if slices.Contains(stay, actor) {
+					return "", fmt.Errorf("%s must be one of those who go. The others decide for themselves.", actor.Hero.Name)
+				}
+			}
+			_, err := g.travel(in.Place, stay)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("Now at %s: %s It is %s.", g.here().Name, g.here().Desc, g.clock(g.At)), nil
+		})
+	add("pass_time", "Let time pass without travelling or resting, when the heroes wait or do something that takes long.",
+		schema{"minutes": num("Minutes, from 10 to 480")}, nil,
+		func(in args) (string, error) {
+			if g.Combat != nil {
+				return "", errors.New("Finish the fight first.")
+			}
+			if g.behind() != nil {
+				return "", errAhead
+			}
+			g.At += clamp(int(in.Minutes), 10, 480)
+			return "It is now " + g.clock(g.At) + ".", nil
 		})
 	add("take_treasure", "Give the party the treasure written for this place.", schema{}, nil,
 		func(args) (string, error) {
@@ -438,7 +486,11 @@ func (g *Game) tools() []Tool {
 	add("remember", "Save one fact that must stay true for the rest of the adventure.",
 		schema{"fact": text("One short sentence")}, nil,
 		func(in args) (string, error) {
-			g.Notes = append(g.Notes, "- "+cut(in.Fact, 240))
+			note := "- " + cut(in.Fact, 240)
+			if len(g.Parties) > 1 {
+				note += " (only " + g.names() + " knows)"
+			}
+			g.Notes = append(g.Notes, note)
 			g.Notes = g.Notes[max(0, len(g.Notes)-40):]
 			return "Saved.", nil
 		})
@@ -491,7 +543,7 @@ var noTags = strings.NewReplacer("<", "", ">", "")
 // Run plays one action. Besides the button presses, its type can be begin, join,
 // say, move, rest or retry. narrate is nil in practice mode. onChange is called
 // when players should see the game again, onText while the narrator speaks.
-func (g *Game) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, onChange func(), onText func(string)) error {
+func (g *Party) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, onChange func(), onText func(string)) error {
 	if g.Status != "playing" && act.Type != "retry" {
 		return bad("This adventure is over.")
 	}
@@ -510,11 +562,15 @@ func (g *Game) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, on
 		now = fmt.Sprintf("Bring %s into the scene in a natural way, in a few sentences.", who)
 	case "retry":
 		now = opening
-		if slices.ContainsFunc(g.Log, func(e *Entry) bool { return e.T == "narration" }) {
+		if slices.ContainsFunc(g.Log, func(e *Entry) bool { return e.T == "narration" && g.knows(e) }) {
 			now = "Continue from the events above. If a player action was left unanswered, answer it."
 		}
 	case "move":
-		first, err := g.travel(act.Place)
+		var stay []*Seat
+		if act.Alone {
+			stay = slices.DeleteFunc(slices.Clone(g.Seats), func(x *Seat) bool { return x == s })
+		}
+		first, err := g.travel(act.Place, stay)
 		if err != nil {
 			return err
 		}
@@ -523,13 +579,28 @@ func (g *Game) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, on
 		if first {
 			visit = "for the first time"
 		}
-		now = fmt.Sprintf("The party has arrived at %s %s. Describe the arrival. If an encounter is waiting, either build tension and leave room for a clever approach, or call start_fight if the foes would attack on sight.", g.here().Name, visit)
+		switch {
+		case g.Combat != nil:
+			now = fmt.Sprintf("%s reaches %s in the middle of a fight and joins it. Narrate the arrival, then leave it on the next hero to act.", who, g.here().Name)
+		case g.Camp != nil && d(6) == 1:
+			now = "The heroes make camp for the night. Describe it, then something dangerous comes: call start_fight with a few foes that fit the area and are weak enough for this many heroes."
+		case g.Camp != nil:
+			now = "The heroes make camp for the night. Describe the evening. A sound, a visitor or a talk by the fire may happen, but no fight unless they look for one. They can sleep, or do something first."
+		default:
+			now = fmt.Sprintf("The heroes have arrived at %s %s. Describe the way there in a sentence, then the arrival. If an encounter is waiting, either build tension and leave room for a clever approach, or call start_fight if the foes would attack on sight.", g.here().Name, visit)
+		}
+	case "catchup":
+		if err := g.catchUp(); err != nil {
+			return err
+		}
+		onChange()
+		return nil
 	case "rest":
 		if err := g.rest(act.Kind == "long"); err != nil {
 			return err
 		}
 		g.pass()
-		now = "Narrate the rest briefly. Something small may happen, but do not undo its benefits."
+		now = "It is now " + g.clock(g.At) + ". Narrate the rest briefly. Something small may happen, but do not undo its benefits."
 	case "say":
 		switch {
 		case act.Text == "":
@@ -584,7 +655,7 @@ func (g *Game) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, on
 	if g.Combat != nil {
 		round, at = g.Combat.Round, g.Combat.At
 	}
-	tools := g.tools()
+	tools := g.tools(s)
 	for i := range tools {
 		t := &tools[i]
 		run := t.Run
@@ -644,9 +715,9 @@ func (g *Game) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, on
 }
 
 // told marks the log as narrated up to an entry.
-func (g *Game) told(id int) {
+func (g *Party) told(id int) {
 	for _, e := range g.Log {
-		if e.ID <= id {
+		if e.ID <= id && g.knows(e) {
 			e.Fresh = false
 		}
 	}
@@ -656,7 +727,7 @@ func (g *Game) told(id int) {
 
 var attackWords = regexp.MustCompile(`(?i)attack|fight|kill|charge`)
 
-func (g *Game) practice(s *Seat, act Action, improvised bool) {
+func (g *Party) practice(s *Seat, act Action, improvised bool) {
 	p := g.here()
 	say := func(text string) { g.log(Entry{T: "narration", Text: text}) }
 	threat := func() {
@@ -701,7 +772,7 @@ func (g *Game) practice(s *Seat, act Action, improvised bool) {
 	if g.Combat != nil {
 		return
 	}
-	if slices.Contains(g.Cleared, g.Place) {
+	if slices.Contains(g.Cleared, p.ID) {
 		g.claim()
 	}
 	if slices.Contains(g.Cleared, g.Adventure.Finale) {
@@ -736,27 +807,102 @@ type adventureView struct {
 	Places []placeView `json:"places"`
 }
 
-// View is the game as JSON for players: no secrets, no places they have not heard of.
-func (g *Game) View() []byte {
+// lookView is what friends who are elsewhere may know about a hero.
+type lookView struct {
+	ID      string `json:"id"`
+	Player  string `json:"player"`
+	Name    string `json:"name"`
+	Species string `json:"species"`
+	Cls     string `json:"cls"`
+	Look    int    `json:"look"`
+}
+
+type groupView struct {
+	Heroes   []lookView `json:"heroes"`
+	Place    string     `json:"place"`
+	At       int        `json:"at"`
+	Busy     bool       `json:"busy"`
+	Fighting bool       `json:"fighting"`
+	Away     int        `json:"away"`   // minutes on foot from the player
+	Behind   bool       `json:"behind"` // the player must wait for them
+}
+
+// roadView is a trip the party could make now.
+type roadView struct {
+	To      string `json:"to"`
+	KM      int    `json:"km"`
+	Minutes int    `json:"minutes"`
+	Arrive  int    `json:"arrive"`
+	Camp    bool   `json:"camp"` // it takes a night on the way
+}
+
+// View is the game as JSON for one player in this party: no secrets, no places they have not heard of, and nothing about what happens elsewhere.
+func (g *Party) View(player string) []byte {
 	v := struct {
 		*Game
+		*Party
 		Adventure adventureView `json:"adventure"`
 		Seats     []seatView    `json:"seats"`
-		Turn      *Turn         `json:"turn"`            // outside fights
-		Notes     struct{}      `json:"notes,omitempty"` // hides Game.Notes
-	}{Game: g, Adventure: adventureView{Theme: g.Adventure.Theme, Goal: g.Adventure.Goal}}
+		Log       []*Entry      `json:"log"`
+		Place     string        `json:"place"`
+		Groups    []groupView   `json:"groups"` // the player's own first
+		Roads     []roadView    `json:"roads"`
+		Turn      *Turn         `json:"turn"` // outside fights
+		// These hide what only the server may know.
+		Notes   struct{} `json:"notes,omitempty"`
+		Parties struct{} `json:"parties,omitempty"`
+		Camp    struct{} `json:"camp,omitempty"`
+		Done    struct{} `json:"done,omitempty"`
+	}{Game: g.Game, Party: g, Adventure: adventureView{Theme: g.Adventure.Theme, Goal: g.Adventure.Goal}, Place: g.here().ID, Log: []*Entry{}}
 	if s := g.Acting(); s != nil && g.Combat == nil {
 		v.Turn = &Turn{ID: s.ID, Action: 1}
 		if g.Roll != nil {
 			v.Turn.ID = g.Roll.ID // the turn has moved on for the narrator, but not for players while the die is out
 		}
 	}
-	for _, p := range g.Adventure.Places {
+	near := g.here()
+	show := func(p *Place) {
 		pv := placeView{ID: p.ID, X: p.X, Y: p.Y, Links: p.Links}
-		if slices.Contains(g.Seen, p.ID) || slices.Contains(g.here().Links, p.ID) {
+		if p == near || slices.Contains(g.Seen, p.ID) || slices.Contains(near.Links, p.ID) {
 			pv.Name, pv.Scene = p.Name, p.Scene
 		}
 		v.Adventure.Places = append(v.Adventure.Places, pv)
+	}
+	for _, p := range g.Adventure.Places {
+		show(p)
+	}
+	if g.Camp != nil {
+		show(near)
+	}
+	for _, e := range g.Log {
+		if e.seenBy(player) {
+			v.Log = append(v.Log, e)
+		}
+	}
+	slow := g.behind()
+	for _, o := range g.Parties {
+		gv := groupView{Place: o.here().ID, At: o.At, Busy: o.Busy, Fighting: o.Combat != nil, Behind: slices.Contains(slow, o)}
+		for _, s := range o.Seats {
+			h := s.Hero
+			gv.Heroes = append(gv.Heroes, lookView{s.ID, s.Player, h.Name, h.Species, h.Cls, h.Look})
+		}
+		if o == g {
+			v.Groups = append([]groupView{gv}, v.Groups...)
+			continue
+		}
+		gv.Away = g.away(o)
+		if o.Camp != nil && g.Camp == nil {
+			gv.Place = o.Camp.To // only the campers have the camp on their map
+		}
+		v.Groups = append(v.Groups, gv)
+	}
+	for _, l := range g.reachable() {
+		m := g.minutes(l)
+		r := roadView{To: l, KM: (m*48 + 300) / 600, Minutes: m, Arrive: g.At + m, Camp: g.Walked+m > dayWalk}
+		if today := dayWalk - g.Walked; r.Camp {
+			r.Arrive = wake(g.At+today) + m - today
+		}
+		v.Roads = append(v.Roads, r)
 	}
 	for _, s := range g.Seats {
 		sv := seatView{Seat: s, Sheet: s.Sheet(), Abilities: g.abilities(s)}
