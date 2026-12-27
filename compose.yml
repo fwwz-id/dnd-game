@@ -1,3 +1,4 @@
+name: dungeon-night
 services:
   game:
     build: .

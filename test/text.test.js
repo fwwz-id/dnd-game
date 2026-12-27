@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import * as R from '../public/rules.js';
 import { t, setLang, translated, ABILITY_HELP, SKILL_HELP, CLASS_HELP, FEATURE_HELP } from '../public/text.js';
+
+globalThis.fetch = async () => new Response(readFileSync(new URL('../game/rules.json', import.meta.url)));
+const R = await import('../public/rules.js');
 
 test('t fills in values, reorders them, and leaves unknown text alone', () => {
   setLang('Bahasa Indonesia');

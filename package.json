@@ -1,17 +1,5 @@
 {
-  "name": "dungeon-night",
-  "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "A private fantasy RPG with saved heroes and an AI narrator",
-  "engines": {
-    "node": ">=22.13"
-  },
-  "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env server/server.js",
-    "test": "node --test"
-  },
-  "dependencies": {
-    "@anthropic-ai/sdk": "^1.25.0"
-  }
+  "scripts": { "test": "node --test" }
 }

@@ -1,7 +1,6 @@
 import { connect } from './backends.js';
 import { t, help, lang, setLang, LANGS, ABILITY_HELP, SKILL_HELP, CLASS_HELP, FEATURE_HELP, TERMS, STATES } from './text.js';
-import { SPECIES, CLASSES, BACKGROUNDS, SKILLS, SKILL_KEYS, SPELLS, WEAPONS, ABILITIES, ABILITY_KEYS, STANDARD_ARRAY, POINT_COST, POINT_BUDGET, XP_FOR, MAX_LEVEL, MONSTERS, suggest, granted, skillPicks, spellsFor, sheet, buildHero, signed, mod } from './rules.js';
-import { abilities, canCast, seatSheet, isTurn } from './engine.js';
+import { SPECIES, CLASSES, BACKGROUNDS, SKILLS, SKILL_KEYS, SPELLS, WEAPONS, ABILITIES, ABILITY_KEYS, STANDARD_ARRAY, POINT_COST, POINT_BUDGET, XP_FOR, MAX_LEVEL, MONSTERS, suggest, granted, skillPicks, spellsFor, sheet, seatSheet, abilities, canCast, isTurn, signed, mod } from './rules.js';
 import { portrait, foeArt, titleScene, mapView, d20Art, themeArt } from './art.js';
 
 const app = document.getElementById('app'), $ = (s, r = document) => r.querySelector(s);
@@ -138,7 +137,6 @@ function createPage() {
   const d = (draft ||= keep.get('draft') || newDraft()), y = scrollY; keep.set('draft', d);
   const bg = BACKGROUNDS[d.background], c = CLASSES[d.cls], sp = SPECIES[d.species], p = skillPicks(d);
   const total = k => d.base[k] + (d.bonus[k] || 0), names = (list, from) => list.map(k => t([from[k]].flat()[0])).join(', ');
-  let s = null; try { s = sheet({ ...buildHero({ ...d, name: d.name || 'x' }) }); } catch { /* unfinished choices */ }
   const opt = (act, id, on_, title, text, art, extra = '') => `<button class="opt ${art ? '' : 'text'}" data-do="${act}" data-id="${id}" aria-pressed="${on_}" ${extra}>${art || ''}<span><strong>${title}</strong><small>${text}</small></span></button>`;
   // The chosen card opens in place, so its details are never a long scroll away.
   const pickOne = (act, all, card, more) => `<div class="opts">${Object.entries(all).map(([k, v]) => opt(act, k, k === d[act], t(v.name), ...card(k, v)) + (k === d[act] ? `<div class="more">${more}</div>` : '')).join('')}</div>`;
@@ -154,11 +152,12 @@ function createPage() {
     () => `<h2>${t`Who are they?`}</h2><br><div class="writer"><label><span>${t`Name`}</span><input type="text" id="hname" maxlength="30" value="${esc(d.name)}" autocomplete="off"></label><label><span>${t`Story and personality (the narrator reads this)`}</span><textarea id="hbio" rows="4" maxlength="600" placeholder="${t`Left the temple choir to find the song nobody would teach me.`}">${esc(d.bio)}</textarea></label><b>${t`Look`}</b><div class="row">${[0, 1, 2, 3, 4, 5].map(i => `<button data-do="look" data-id="${i}" aria-label="${t`Look ${i + 1}`}" aria-pressed="${d.look === i}" class="tile" style="width:84px">${portrait({ ...d, look: i }, 84)}</button>`).join('')}</div></div>`,
   ];
   const last = d.step === 6, stopper = problem(d, d.step);
-  app.innerHTML = `<div class="wrap maker"><aside class="sticky">${portrait(d, 240)}<div><h3>${esc(d.name || t`New hero`)}</h3><p>${who(d)}</p><p class="note">${s ? t`${s.hpMax} HP, armor class ${s.ac}` : ''}</p></div></aside><div><button class="link" data-do="home">${t`Back to roster`}</button>
+  app.innerHTML = `<div class="wrap maker"><aside class="sticky">${portrait(d, 240)}<div><h3>${esc(d.name || t`New hero`)}</h3><p>${who(d)}</p><p class="note" id="vitals"></p></div></aside><div><button class="link" data-do="home">${t`Back to roster`}</button>
   <nav class="steps" aria-label="${t`Steps`}">${steps().map((name, i) => `<button data-do="step" data-id="${i}" ${i === d.step ? 'aria-current="step"' : ''} class="${i < d.step && !problem(d, i) ? 'ok' : ''}">${name}</button>`).join('')}</nav>
   ${d.step > 1 && !last ? `<p class="tip">${t`Good choices for a ${c.name} are already filled in.`} <button class="link" data-do="step" data-id="6">${t`Skip to the name`}</button></p>` : ''}${body[d.step]()}</div></div>
   <div class="foot"><div class="wrap"><button class="btn plain" data-do="step" data-id="${d.step - 1}" ${d.step ? '' : 'disabled'}>${t`Back`}</button><span id="why">${esc(stopper)}</span><button class="btn gold" data-do="${last ? 'save' : 'step'}" data-id="${d.step + 1}" ${stopper && !last ? 'disabled' : ''}>${last ? t`Save hero` : t`Next`}</button></div></div>`;
   scrollTo(0, createPage.at === d.step ? y : 0);
+  const vitals = $('#vitals'); api.preview({ ...d, name: d.name || 'x' }).then(s => { vitals.textContent = t`${s.hpMax} HP, armor class ${s.ac}`; }, () => { /* unfinished choices */ });
   createPage.at = d.step; $('.steps [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   if (last) { $('#hname').addEventListener('input', e => { d.name = e.target.value; keep.set('draft', d); $('.sticky h3').textContent = d.name || t`New hero`; $('#why').textContent = problem(d, 6); }); $('#hbio').addEventListener('input', e => { d.bio = e.target.value; keep.set('draft', d); }); }
 }

@@ -18,7 +18,7 @@ Then run `sudo systemctl reload caddy`. To update the game, run `git pull && doc
 
 Everything is saved in one SQLite file in the `data` volume. To back it up:
 
-    docker run --rm -v dnd-game_data:/data -v "$PWD":/backup alpine tar czf /backup/game-backup.tgz /data
+    docker run --rm -v dungeon-night_data:/data -v "$PWD":/backup alpine tar czf /backup/game-backup.tgz /data
 
 ### While developing
 

@@ -8,7 +8,8 @@ export async function connect() {
   };
   const get = p => call('GET', p), post = (p, b = {}) => call('POST', p, b), enc = encodeURIComponent;
   return {
-    multiplayer: true, me: () => get('me'), signup: b => post('signup', b), login: b => post('login', b), logout: () => post('logout'),
+    multiplayer: true,
+    me: () => get('me'), signup: b => post('signup', b), login: b => post('login', b), logout: () => post('logout'),
     heroes: () => get('heroes'), addHero: h => post('heroes', h), preview: h => post('preview', h), dropHero: id => call('DELETE', 'heroes/' + enc(id)),
     adventures: () => get('adventures'), write: (idea, level) => post('adventures', { idea, level }),
     games: () => get('games'), start: b => post('games', b), join: (code, heroId) => post(`games/${enc(code)}/join`, { heroId }),
