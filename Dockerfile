@@ -3,7 +3,7 @@ WORKDIR /src/web
 COPY web/package*.json ./
 RUN npm ci --ignore-scripts
 COPY web ./
-COPY game/rules.json ../game/
+COPY game/*.json ../game/
 RUN npm run build && npm test
 
 FROM golang:1.27-alpine AS build
