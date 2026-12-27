@@ -131,5 +131,5 @@ export function Create() {
       <nav class="steps" ref={tabs} aria-label={t`Steps`}>{stepNames().map((name, i) => <button key={i} aria-current={i === d.step ? 'step' : undefined} class={i < d.step && !problem(d, i) ? 'ok' : ''} onClick={() => step(i)}>{name}</button>)}</nav>
       {d.step > 1 && !last && <p class="tip">{t`Good choices for a ${CLASSES[d.cls].name} are already filled in.`} <button class="link" onClick={() => step(LAST)}>{t`Skip to the name`}</button></p>}
       <Step d={d} set={set} /></div></div>
-  <div class="foot"><div class="wrap"><button class="btn plain" disabled={!d.step} onClick={() => step(d.step - 1)}>{t`Back`}</button><span>{stopper}</span>{last ? <Button key="save" class="btn gold" busy={t`Saving…`} act={save}>{t`Save hero`}</Button> : <button key="next" class="btn gold" disabled={!!stopper} onClick={() => step(d.step + 1)}>{t`Next`}</button>}</div></div></>;
+  <div class="foot"><div class="wrap"><button class="btn plain" disabled={!d.step} onClick={() => step(d.step - 1)}>{t`Back`}</button><span>{stopper}</span>{last ? <Button key="save" class="btn" busy={t`Saving…`} act={save}>{t`Save hero`}</Button> : <button key="next" class="btn" disabled={!!stopper} onClick={() => step(d.step + 1)}>{t`Next`}</button>}</div></div></>;
 }

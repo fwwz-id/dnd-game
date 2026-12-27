@@ -2,7 +2,8 @@
 import { render, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { ApiError } from './api';
-import { Portrait } from './art';
+import { Portrait, STYLES, setStyle, style } from './art';
+import type { Look, Style } from './heroes';
 import { CLASSES, SPECIES, signed, type Attack, type Hero, type Spell } from './rules';
 import { FEATURE_HELP, LANGS, STATES, TERMS, help, lang, setLang, t } from './text';
 
@@ -69,6 +70,13 @@ export async function askText(title: string, label: string, yes: string) {
 }
 
 export const LangSwitch = () => <span class="seg">{LANGS.map(l => <button key={l} type="button" aria-pressed={lang === l} onClick={() => { speakIn(l); keep.set('lang', l); refresh(); }}>{l.replace('Bahasa ', '')}</button>)}</span>;
+/** Lets the player choose how the whole game looks, with a preview of each style. Kept on this device. */
+export async function pickLook() {
+  const hero: Look = { species: 'elf', cls: 'ranger', look: 1 };
+  const chosen = await open(close => <><h2>{t`Choose a look`}</h2><div class="roster">{(Object.keys(STYLES) as Style[]).map(s => <button key={s} class="tile" aria-pressed={s === style} onClick={() => close(s)}><Portrait hero={hero} size={150} as={s} /><div><strong>{t(STYLES[s])}</strong></div></button>)}</div><div class="row"><button class="link" onClick={() => close('')}>{t`Cancel`}</button></div></>);
+  if (chosen) { setStyle(chosen); keep.set('look', style); refresh(); }
+}
+export const LookSwitch = () => <button type="button" class="link" onClick={pickLook}>{t`Look: ${t(STYLES[style])}`}</button>;
 /** An Indonesian name with the D&D word beside it, so players learn both. */
 export const Term = ({ name }: { name: string }) => <>{t(name)}{t(name) === name ? '' : <> <i lang="en">{name}</i></>}</>;
 export const Feature = ({ name }: { name: string }) => <li><b>{t(name)}</b>{FEATURE_HELP[name] ? `: ${help(FEATURE_HELP[name])}` : ''}</li>;

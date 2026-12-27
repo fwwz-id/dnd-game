@@ -58,3 +58,11 @@ test('only our own drawings are inserted as raw markup', () => {
   const raw = /dangerouslySetInnerHTML|innerHTML|insertAdjacentHTML|document\.write/;
   assert.deepEqual(files.filter(f => raw.test(f.text)).map(f => f.name), ['art.tsx']);
 });
+
+test('names of stories, places and people are never translated', () => {
+  const tales = JSON.parse(readFileSync(new URL('../../game/adventures.json', import.meta.url), 'utf8'));
+  const names = [...tales.flatMap((a: any) => [a.title, ...a.places.map((p: any) => p.name)]), 'Osric', 'Low Barrow', 'Saltmere', 'Frostfang'];
+  setLang('Bahasa Indonesia');
+  for (const text of [...names, ...tales.flatMap((a: any) => [a.title, a.tagline, a.goal])]) for (const name of names) if (text.includes(name)) assert.ok(t(text).includes(name), `${name} is missing from: ${t(text)}`);
+  setLang('English');
+});

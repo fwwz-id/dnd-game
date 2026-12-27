@@ -6,6 +6,7 @@ import { Create } from './create';
 import { HeroSheet } from './hero';
 import { Door, Home, Join } from './home';
 import { Play } from './play';
+import { setStyle } from './art';
 import './style.css';
 import { t } from './text';
 import { go, keep, speakIn } from './ui';
@@ -30,6 +31,6 @@ function App({ first }: { first: api.Session }) {
   }
 }
 
-speakIn(keep.get('lang'));
+speakIn(keep.get('lang')); setStyle(keep.get('look'));
 const root = document.getElementById('app')!;
 api.me().then(session => { root.textContent = ''; render(<App first={session} />, root); }, (err: Error) => { root.firstElementChild!.textContent = t(err.message); });
