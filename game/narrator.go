@@ -36,7 +36,7 @@ func (g *Game) systemPrompt() string {
 	a, b := g.Adventure, &strings.Builder{}
 	fmt.Fprintf(b, "%s\nWrite all narration and options in %s. Keep tool arguments that are ids in English.", instructions, g.Lang)
 	if g.Lang == Indonesian {
-		b.WriteString(" Write natural, modern Indonesian, the way a good Indonesian novelist would, not translated English and not Malay. Use only real, correctly spelled words and simple sentences. Players may write casual or slang Indonesian: understand it, and let the people in the world speak warmly and informally.")
+		b.WriteString(" Write the everyday Indonesian that friends speak, not translated English and not Malay. Use only real, correctly spelled words. Players may write casual or slang Indonesian: understand it, and let the people in the world speak warmly and informally. An example of the tone only, never of the content: “Kabut masih tebal di The Old Quarry waktu Wren menarik busurnya. Wus! Panahnya kena bahu serigala yang paling besar, dan serigala itu mundur sambil menggeram. Temannya belum kabur, malah pelan-pelan mendekati Borin. Mau bagaimana sekarang?”")
 	}
 	fmt.Fprintf(b, "\n\n<private_notes>\nAdventure: %s\nGoal the players know: %s\nThe truth: %s\nHow it ends: %s\nPlaces:\n", a.Title, a.Goal, a.Secret, a.Ending)
 	for _, p := range a.Places {
