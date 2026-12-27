@@ -126,6 +126,9 @@ func TestArrivingInAFight(t *testing.T) {
 	if len(g.Parties) != 1 || all.Combat == nil || len(all.Combat.Order) != 4 || all.Combat.Turn.ID != wren.ID {
 		t.Fatalf("%+v", all)
 	}
+	if sq, ok := all.Combat.Spots[borin.ID]; !ok || sq == all.Combat.Spots[wren.ID] {
+		t.Errorf("Borin has no square of his own: %v", all.Combat.Spots)
+	}
 	for _, s := range all.Seats {
 		s.HP = 500
 	}
@@ -238,5 +241,19 @@ func TestGamesFromBeforeSplittingLoad(t *testing.T) {
 	p := g.Parties[0]
 	if p.Place != "b" || p.At != morning || !p.Stuck || p.Rests.Long != 2 || p.Seats[0].HP != 3 || p.minutes("a") != 150 || !strings.Contains(string(p.View("p0")), "Long ago.") {
 		t.Errorf("%+v", p)
+	}
+}
+
+func TestFightsFromBeforeTheBoardLoad(t *testing.T) {
+	p, wren, _, _ := three(t)
+	p.startFight([]Group{{Monster: "ogre", Count: 1}})
+	for i, o := range p.Combat.Order {
+		if o.ID == wren.ID {
+			p.Combat.At, p.Combat.Turn = i, &Turn{ID: wren.ID, Action: 1}
+		}
+	}
+	p.Combat.Map, p.Combat.Spots = nil, nil
+	if err := p.Game.Loaded(nil); err != nil || len(p.Combat.Spots) != 4 || p.Combat.Turn.Steps != 6 {
+		t.Errorf("%v %+v", err, p.Combat)
 	}
 }

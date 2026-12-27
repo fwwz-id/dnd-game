@@ -1,0 +1,815 @@
+package game
+
+import (
+	"cmp"
+	_ "embed"
+	"math"
+	"math/rand/v2"
+	"slices"
+	"strings"
+)
+
+// The board: where everyone stands in a fight, how far they can walk, and what
+// they can see and hit. A square is 5 feet and is written as y*cols + x.
+//
+// On a map, a capital letter or # is solid and a small letter is slow going.
+
+const cols, rows = 8, 10
+
+const (
+	low   = "ABFG" // solid things to see over, such as a table. They give half cover.
+	water = 'O'    // solid, but nothing to hide behind
+)
+
+// One layout for every kind of place, several side by side under a line with their names.
+//
+//go:embed maps.txt
+var mapsText string
+
+var boards = readBoards()
+
+func readBoards() map[string][]string {
+	all := map[string][]string{}
+	var names []string
+	for line := range strings.Lines(mapsText) {
+		parts := strings.Fields(line)
+		if len(parts) > 0 && len(parts[0]) == cols && len(all[names[0]]) < rows {
+			for i, row := range parts {
+				all[names[i]] = append(all[names[i]], row)
+			}
+		} else if len(parts) > 0 {
+			names = parts
+			for _, n := range names {
+				all[n] = nil
+			}
+		}
+	}
+	return all
+}
+
+func (c *Combat) tile(sq int) byte { return c.Map[sq/cols][sq%cols] }
+
+func solid(tile byte) bool { return tile == '#' || tile >= 'A' && tile <= 'Z' }
+
+// tall things block the view.
+func tall(tile byte) bool {
+	return solid(tile) && tile != water && strings.IndexByte(low, tile) < 0
+}
+
+func apart(a, b int) int {
+	return max(max(a%cols-b%cols, b%cols-a%cols), max(a/cols-b/cols, b/cols-a/cols))
+}
+
+// beyond is the neighbour of a square, if it is on the board.
+func beyond(sq, dx, dy int) (int, bool) {
+	x, y := sq%cols+dx, sq/cols+dy
+	return y*cols + x, x >= 0 && x < cols && y >= 0 && y < rows
+}
+
+var around = [8][2]int{{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}}
+
+/* ---------- who stands where ---------- */
+
+// body is anyone who takes up a square.
+type body struct {
+	id    string
+	hero  bool
+	at    int
+	able  bool // can act and react
+	reach int
+	out   Effects
+}
+
+func (g *Party) bodies() (all []body) {
+	at := g.Combat.Spots
+	for _, s := range g.Seats {
+		if sq, ok := at[s.ID]; ok && !s.Dead {
+			all = append(all, body{s.ID, true, sq, s.HP > 0 && !s.Effects.has(helpless...), 1, s.Effects})
+		}
+	}
+	for _, f := range g.Combat.living() {
+		all = append(all, body{f.ID, false, at[f.ID], !f.Effects.has(helpless...), f.monster().Attack.Range, f.Effects})
+	}
+	return all
+}
+
+// open reports whether someone can stand on a square.
+func (g *Party) open(sq int) bool {
+	return !solid(g.Combat.tile(sq)) && !slices.ContainsFunc(g.bodies(), func(b body) bool { return b.at == sq })
+}
+
+// put gives someone the open square nearest to the one they would like.
+func (g *Party) put(id string, want int) {
+	delete(g.Combat.Spots, id)
+	best, far := want, 99
+	for sq := range cols * rows {
+		if n := apart(want, sq); n < far && g.open(sq) {
+			best, far = sq, n
+		}
+	}
+	g.Combat.Spots[id] = best
+}
+
+// enter puts a hero at the bottom of the board, or a foe at the top.
+func (g *Party) enter(id string, hero bool) {
+	x, y := rand.IntN(cols), 1+rand.IntN(3)
+	if hero {
+		x, y = 2+rand.IntN(4), 7+rand.IntN(3)
+	}
+	g.put(id, y*cols+x)
+}
+
+// lay sets out the board for a fight and puts everyone on it.
+func (g *Party) lay() {
+	c := g.Combat
+	if c.Scene = g.here().Scene; boards[c.Scene] == nil {
+		c.Scene = cmp.Or(map[string]string{"crypt": "graveyard", "coast": "harbour", "mountain": "pass"}[g.Adventure.Theme], "forest")
+	}
+	c.Map, c.Spots = boards[c.Scene], map[string]int{}
+	for _, f := range c.Foes {
+		g.enter(f.ID, false)
+	}
+	for _, s := range g.Seats {
+		g.enter(s.ID, true)
+	}
+}
+
+// beside reports whether another hero who can act stands next to a square.
+func (g *Party) beside(sq int, but *Seat) bool {
+	return slices.ContainsFunc(g.bodies(), func(b body) bool { return b.hero && b.able && b.id != but.ID && apart(sq, b.at) == 1 })
+}
+
+// nextTo names the heroes beside a foe, for the narrator.
+func (g *Party) nextTo(f *Foe) string {
+	var who []*Seat
+	for _, s := range g.standing() {
+		if f.alive() && apart(g.Combat.Spots[f.ID], g.Combat.Spots[s.ID]) <= 1 {
+			who = append(who, s)
+		}
+	}
+	return g.nameList(who)
+}
+
+// touches reports whether a hero can help a friend from where they stand. Outside fights they always can.
+func (g *Party) touches(s, x *Seat, squares int) error {
+	if g.Combat != nil && apart(g.Combat.Spots[s.ID], g.Combat.Spots[x.ID]) > squares {
+		return bad("%s is too far away. Move closer first.", x.Hero.Name)
+	}
+	return nil
+}
+
+/* ---------- walking ---------- */
+
+type way struct {
+	cost int
+	from int // the square before
+	rank int // cost first, then fewer free attacks, then a straighter line
+}
+
+// foesOf is who could hit someone that walks away from them.
+func (g *Party) foesOf(hero bool) (all []body) {
+	for _, b := range g.bodies() {
+		if b.hero != hero && b.able && !slices.Contains(g.Combat.Reacted, b.id) {
+			all = append(all, b)
+		}
+	}
+	return all
+}
+
+// ways finds the cheapest way to every square within some steps. A way may cross a friend's square.
+func (g *Party) ways(id string, steps int, free bool) map[int]way {
+	c, all := g.Combat, g.bodies()
+	me := all[slices.IndexFunc(all, func(b body) bool { return b.id == id })]
+	toll := map[int]int{} // what it costs to cross someone, or 0 for nobody
+	for _, b := range all {
+		if b.hero != me.hero {
+			toll[b.at] = 99
+			if !b.able {
+				toll[b.at] = 2
+			}
+		}
+	}
+	var watch []body
+	if !free && !me.out.has("hidden") {
+		watch = g.foesOf(me.hero)
+	}
+	found := map[int]way{me.at: {}}
+	for todo := []int{me.at}; len(todo) > 0; {
+		i := 0
+		for j := range todo {
+			if found[todo[j]].rank < found[todo[i]].rank {
+				i = j
+			}
+		}
+		at := todo[i]
+		todo = slices.Delete(todo, i, i+1)
+		for _, dir := range around {
+			sq, ok := beyond(at, dir[0], dir[1])
+			if !ok || solid(c.tile(sq)) {
+				continue
+			}
+			w := way{cost: max(1, toll[sq]), from: at}
+			if t := c.tile(sq); t >= 'a' && t <= 'z' {
+				w.cost = max(2, w.cost)
+			}
+			if dir[0] != 0 && dir[1] != 0 {
+				if solid(c.tile(at+dir[0])) || solid(c.tile(at+dir[1]*cols)) {
+					continue // no squeezing past a corner
+				}
+				w.rank++
+			}
+			for _, b := range watch {
+				if apart(b.at, at) <= b.reach && apart(b.at, sq) > b.reach {
+					w.rank += 100
+				}
+			}
+			w.rank += found[at].rank + w.cost*10000
+			w.cost += found[at].cost
+			if old, seen := found[sq]; w.cost <= steps && (!seen || w.rank < old.rank) {
+				found[sq] = w
+				todo = append(todo, sq)
+			}
+		}
+	}
+	return found
+}
+
+// route is the squares on the way, from the first step to the goal.
+func route(ways map[int]way, to int) (path []int) {
+	for at := to; ways[at].cost > 0; at = ways[at].from {
+		path = append(path, at)
+	}
+	slices.Reverse(path)
+	return path
+}
+
+// leaving is who gets a free attack on someone taking a route.
+func (g *Party) leaving(hero bool, from int, path []int) (ids []string) {
+	for _, b := range g.foesOf(hero) {
+		at := from
+		for _, sq := range path {
+			if apart(b.at, at) <= b.reach && apart(b.at, sq) > b.reach {
+				ids = append(ids, b.id)
+				break
+			}
+			at = sq
+		}
+	}
+	return ids
+}
+
+// walk moves someone step by step and returns the steps it took. Whoever they
+// walk away from may hit them once, which can stop them.
+func (g *Party) walk(id string, ways map[int]way, to int, free bool, up func() bool) int {
+	c, hero := g.Combat, slices.ContainsFunc(g.Seats, func(s *Seat) bool { return s.ID == id })
+	for _, sq := range route(ways, to) {
+		if !free {
+			for _, by := range g.leaving(hero, c.Spots[id], []int{sq}) {
+				c.Reacted = append(c.Reacted, by)
+				g.freeAttack(by, id)
+				if !up() {
+					g.put(id, c.Spots[id]) // maybe a friend stands here
+					return 0
+				}
+			}
+		}
+		c.Spots[id] = sq
+	}
+	return ways[to].cost
+}
+
+func (g *Party) freeAttack(by, on string) {
+	i := slices.IndexFunc(g.Combat.Foes, func(f *Foe) bool { return f.ID == by || f.ID == on })
+	f := g.Combat.Foes[i]
+	if s, err := g.Seat(on); err == nil {
+		g.event("fight", "%s walks away, so %s gets a free attack.", "%s pergi, jadi %s dapat satu serangan gratis.", s.Hero.Name, f.Name)
+		g.foeStrike(f, s, f.monster().Attack)
+	} else if s, err := g.Seat(by); err == nil {
+		g.event("fight", "%s walks away, so %s gets a free attack.", "%s pergi, jadi %s dapat satu serangan gratis.", f.Name, s.Hero.Name)
+		g.strike(s, f, s.Sheet().melee())
+	}
+}
+
+// move walks the acting hero to a square.
+func (g *Party) move(s *Seat, to int) error {
+	t := g.Combat.Turn
+	free := t.Free || s.Effects.has("hidden")
+	ways := g.ways(s.ID, t.Steps, free)
+	if w, ok := ways[to]; !ok || w.cost == 0 || !g.open(to) {
+		return bad("You cannot get to that square now.")
+	}
+	t.Steps -= g.walk(s.ID, ways, to, free, func() bool { return s.HP > 0 })
+	return nil
+}
+
+/* ---------- seeing ---------- */
+
+type point struct{ x, y float64 }
+
+func middle(sq int) point { return point{float64(sq%cols) + .5, float64(sq/cols) + .5} }
+
+// corners are just inside a square, so that nobody looks along the face of the pillar they stand behind.
+func corners(sq int) [4]point {
+	x, y := float64(sq%cols), float64(sq/cols)
+	return [4]point{{x + .1, y + .1}, {x + .9, y + .1}, {x + .1, y + .9}, {x + .9, y + .9}}
+}
+
+// crosses reports whether the line between two points runs through a square, not just along its edge.
+func crosses(a, b point, sq int) bool {
+	in, out := 0.0, 1.0
+	for _, s := range [2][3]float64{{a.x, b.x - a.x, float64(sq % cols)}, {a.y, b.y - a.y, float64(sq / cols)}} {
+		if s[1] == 0 {
+			if s[0] <= s[2] || s[0] >= s[2]+1 {
+				return false
+			}
+			continue
+		}
+		p, q := (s[2]-s[0])/s[1], (s[2]+1-s[0])/s[1]
+		in, out = max(in, min(p, q)), min(out, max(p, q))
+	}
+	return out-in > 1e-9
+}
+
+// between reports whether a line crosses a square that matches.
+func between(a, b point, match func(sq int) bool) bool {
+	for y := int(min(a.y, b.y)); y <= min(rows-1, int(max(a.y, b.y))); y++ {
+		for x := int(min(a.x, b.x)); x <= min(cols-1, int(max(a.x, b.x))); x++ {
+			if sq := y*cols + x; match(sq) && crosses(a, b, sq) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *Combat) wall(sq int) bool { return tall(c.tile(sq)) }
+
+// sight is the cover that a target has from an attacker: 0, 2 or 5 on its armour class.
+// The rules compare the lines from the attacker's best corner to the four corners of the target.
+func (g *Party) sight(from, to int) (cover int, ok bool) {
+	c := g.Combat
+	if apart(from, to) <= 1 {
+		return 0, true
+	}
+	blocked := 4
+	for _, a := range corners(from) {
+		n := 0
+		for _, b := range corners(to) {
+			if between(a, b, c.wall) {
+				n++
+			}
+		}
+		blocked = min(blocked, n)
+	}
+	if blocked == 4 {
+		return 0, false
+	}
+	cover = [4]int{0, 2, 2, 5}[blocked]
+	if cover == 0 {
+		busy := map[int]bool{}
+		for _, b := range g.bodies() {
+			busy[b.at] = b.at != from && b.at != to
+		}
+		if between(middle(from), middle(to), func(sq int) bool { return busy[sq] || strings.IndexByte(low, c.tile(sq)) >= 0 }) {
+			cover = 2
+		}
+	}
+	return cover, true
+}
+
+// unseen reports whether a hero has something to hide behind.
+func (g *Party) unseen(s *Seat) bool {
+	for _, b := range g.bodies() {
+		if !b.hero && b.able {
+			if cover, ok := g.sight(b.at, g.Combat.Spots[s.ID]); ok && cover < 5 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+/* ---------- aiming ---------- */
+
+// Aim is how an attack on a foe looks from where the hero stands.
+type Aim struct {
+	Need  int `json:"need,omitzero"` // the lowest roll that hits
+	Adv   int `json:"adv,omitzero"`
+	Cover int `json:"cover,omitzero"`
+}
+
+func (g *Party) aim(s *Seat, f *Foe, a Attack) (Aim, error) {
+	from, to := g.Combat.Spots[s.ID], g.Combat.Spots[f.ID]
+	n := apart(from, to)
+	if n > a.Long {
+		return Aim{}, bad("%s is out of reach. Move closer first.", f.Name)
+	}
+	cover, ok := g.sight(from, to)
+	if !ok {
+		return Aim{}, bad("%s cannot be seen from here.", f.Name)
+	}
+	near, shot, has := n <= 1, a.Range > 1 && (a.Ranged || n > 1), f.Effects.has
+	plus := has(helpless...) || has("outlined", "restrained", "exposed", "vexed") || (has("prone") && near) || f.helped(s) ||
+		s.Effects.has("hidden") || (s.Effects.has("reckless") && a.Ability == "str") || (a.spell && s.Effects.has("sorcery"))
+	minus := s.Effects.has("poisoned", "restrained") || (has("prone") && !near) || n > a.Range || (shot && g.pressed(true, from))
+	out := Aim{Need: clamp(f.monster().AC+cover-a.Hit, 2, 20), Cover: cover}
+	if plus && !minus {
+		out.Adv = 1
+	} else if minus && !plus {
+		out.Adv = -1
+	}
+	return out, nil
+}
+
+// helped reports whether a friend of the hero is distracting this foe.
+func (f *Foe) helped(s *Seat) bool {
+	return slices.ContainsFunc(f.Effects, func(e Effect) bool { return e.ID == "helped" && e.Src != s.ID })
+}
+
+// pressed reports whether an able enemy stands next to someone who wants to shoot.
+func (g *Party) pressed(hero bool, sq int) bool {
+	return slices.ContainsFunc(g.bodies(), func(b body) bool { return b.hero != hero && b.able && apart(b.at, sq) <= 1 })
+}
+
+// target checks the foe that a player chose, or finds the first one the hero can hit.
+func (g *Party) target(s *Seat, id string, a Attack) (*Foe, error) {
+	if g.Combat == nil {
+		return nil, bad("There is no foe to target.")
+	}
+	var first *Foe
+	for _, f := range g.Combat.living() {
+		_, err := g.aim(s, f, a)
+		if f.ID == id {
+			return f, err
+		}
+		if first == nil && err == nil {
+			first = f
+		}
+	}
+	if first == nil {
+		return nil, bad("No foe is in reach. Move closer first.")
+	}
+	return first, nil
+}
+
+/* ---------- areas ---------- */
+
+// Area is one way to aim a spell that fills several squares. At is a direction
+// (see around) for what starts at the hero, or else a crossing of grid lines.
+type Area struct {
+	At    int      `json:"at"`
+	Cells []int    `json:"cells"`
+	Hits  []string `json:"hits"`
+	score int
+}
+
+// cells is the squares that a shape covers and that its origin can see.
+func (c *Combat) cells(shape string, size, from, at int) (out []int) {
+	eye, spot := middle(from), point{float64(at % (cols + 1)), float64(at / (cols + 1))}
+	for sq := range cols * rows {
+		p, in := middle(sq), false
+		switch shape {
+		case "cone", "wave":
+			dx, dy := around[at][0], around[at][1]
+			x, y := sq%cols-from%cols, sq/cols-from/cols
+			ahead, side := x*dx+y*dy, max(x*dy-y*dx, y*dx-x*dy)
+			switch {
+			case shape == "wave": // a cube of three squares beside the hero
+				in = max(x-2*dx, 2*dx-x) <= 1 && max(y-2*dy, 2*dy-y) <= 1
+			case dx == 0 || dy == 0:
+				in = ahead >= 1 && ahead <= 3 && side <= min(1, ahead-1)
+			default:
+				in = x*dx >= 1 && y*dy >= 1 && ahead <= 4
+			}
+		case "ball":
+			eye = spot
+			in = math.Hypot(p.x-spot.x, p.y-spot.y) <= float64(size)
+		case "cube":
+			eye = spot
+			in = max(math.Abs(p.x-spot.x), math.Abs(p.y-spot.y)) <= float64(size)/2
+		}
+		if in && !solid(c.tile(sq)) && !between(eye, p, c.wall) {
+			out = append(out, sq)
+		}
+	}
+	return out
+}
+
+// areas lists the good ways to aim a shape, best first: many foes, few friends.
+func (g *Party) areas(from int, hero bool, shape string, size int) (all []Area) {
+	c, n, bodies := g.Combat, len(around), g.bodies()
+	aimed := shape == "ball" || shape == "cube"
+	if aimed {
+		n = (cols + 1) * (rows + 1)
+	}
+	for at := range n {
+		if spot := (point{float64(at % (cols + 1)), float64(at / (cols + 1))}); aimed && between(middle(from), spot, c.wall) {
+			continue
+		}
+		a := Area{At: at, Cells: c.cells(shape, size, from, at)}
+		foes := 0
+		for _, b := range bodies {
+			if slices.Contains(a.Cells, b.at) {
+				a.Hits = append(a.Hits, b.id)
+				if a.score -= 11; b.hero != hero && (b.able || hero) {
+					a.score += 21
+					foes++
+				}
+			}
+		}
+		if foes > 0 && !slices.ContainsFunc(all, func(o Area) bool { return slices.Equal(o.Hits, a.Hits) }) {
+			all = append(all, a)
+		}
+	}
+	slices.SortStableFunc(all, func(a, b Area) int { return b.score - a.score })
+	return all[:min(8, len(all))]
+}
+
+// area is the squares a player chose, or the best ones.
+func (g *Party) area(s *Seat, shape string, size int, at *int) (Area, error) {
+	list := g.areas(g.Combat.Spots[s.ID], true, shape, size)
+	if len(list) == 0 {
+		return Area{}, bad("No foe is in reach. Move closer first.")
+	}
+	if at != nil {
+		if i := slices.IndexFunc(list, func(a Area) bool { return a.At == *at }); i >= 0 {
+			return list[i], nil
+		}
+		return Area{}, bad("You cannot aim there.")
+	}
+	return list[0], nil
+}
+
+func (a *Area) hits(id string) bool { return slices.Contains(a.Hits, id) }
+
+/* ---------- foes ---------- */
+
+// plan is what a foe does next: where it goes, whom it attacks and with what.
+type plan struct {
+	to    int
+	who   *Seat
+	blow  Blow
+	score int
+}
+
+// think finds the best square to attack from. A foe with nobody in reach gets no target.
+func (g *Party) think(f *Foe, ways map[int]way) (best plan) {
+	c, m, here := g.Combat, f.monster(), g.Combat.Spots[f.ID]
+	up := g.standing()
+	rand.Shuffle(len(up), func(i, j int) { up[i], up[j] = up[j], up[i] })
+	best = plan{to: here, score: -1000}
+	for sq, w := range ways {
+		if sq != here && !g.open(sq) {
+			continue
+		}
+		closest := 99
+		for _, s := range up {
+			closest = min(closest, apart(sq, c.Spots[s.ID]))
+		}
+		for _, s := range up {
+			n := apart(sq, c.Spots[s.ID])
+			p := plan{to: sq, who: s, blow: m.Attack, score: 100 - 2*w.cost - w.rank%10000/4} // a free attack counts for 25
+			switch {
+			case n <= m.Attack.Range && !(f.Far && w.cost > 0):
+				if f.Far {
+					p.score -= 60 // it would rather keep its distance
+				}
+			case m.Shot != nil && n <= m.Shot.Long && closest > 1:
+				p.blow = *m.Shot
+				if p.score -= 50; f.Far {
+					p.score += 3*min(closest, 6) + 30
+				}
+				if n > m.Shot.Range {
+					p.score -= 20
+				}
+			default:
+				continue
+			}
+			if s.Effects.has("hidden") {
+				p.score -= 30
+			}
+			if p.score < best.score || p.score == best.score && sq > best.to {
+				continue
+			}
+			cover, ok := g.sight(sq, c.Spots[s.ID])
+			if p.score -= 3 * cover; ok && p.score > best.score {
+				best = p
+			}
+		}
+	}
+	return best
+}
+
+// chase is the square on the way to the nearest hero that a foe can reach by running.
+func (g *Party) chase(f *Foe, steps int) (map[int]way, int) {
+	here := g.Combat.Spots[f.ID]
+	ways := g.ways(f.ID, 99, f.monster().Nimble)
+	goal, cost := here, 999
+	for sq, w := range ways {
+		for _, s := range g.standing() {
+			if n := w.cost + 10*apart(sq, g.Combat.Spots[s.ID]); n < cost && (sq == here || g.open(sq)) {
+				goal, cost = sq, n
+			}
+		}
+	}
+	for goal != here && (ways[goal].cost > steps || !g.open(goal)) {
+		goal = ways[goal].from
+	}
+	return ways, goal
+}
+
+func (g *Party) foeTurn(f *Foe) {
+	m, solo, at := f.monster(), len(g.Seats) == 1, g.Combat.Spots
+	g.Combat.Reacted = slices.DeleteFunc(g.Combat.Reacted, func(id string) bool { return id == f.ID })
+	if f.Effects.has(helpless...) {
+		g.event("", "%s cannot act.", "%s tidak bisa bertindak.", f.Name)
+		f.Effects = slices.DeleteFunc(f.Effects, func(e Effect) bool {
+			return slices.Contains(helpless, e.ID) && (e.Once || f.save("wis", cmp.Or(e.DC, 10)))
+		})
+		return
+	}
+	for _, s := range g.standing() {
+		if cover, ok := g.sight(at[f.ID], at[s.ID]); ok && cover < 5 && s.Effects.has("hidden") {
+			s.Effects.drop("hidden")
+			g.event("", "%s spots %s.", "%s melihat %s.", f.Name, s.Hero.Name)
+		}
+	}
+	steps := m.Speed / 5
+	if f.Effects.has("restrained") {
+		steps = 0
+	} else if f.Effects.has("prone") {
+		f.Effects.drop("prone") // getting up takes half of its steps
+		steps /= 2
+	}
+	defer func() {
+		f.Effects.drop("prone", "poisoned")
+		if i := slices.IndexFunc(f.Effects, func(e Effect) bool { return e.ID == "restrained" }); i >= 0 && f.save("str", cmp.Or(f.Effects[i].DC, 10)) {
+			f.Effects.drop("restrained")
+		}
+	}()
+	go_ := func(ways map[int]way, to int) bool {
+		steps -= g.walk(f.ID, ways, to, m.Nimble, f.alive)
+		return f.alive()
+	}
+	if m.Breath != nil {
+		f.Breath = f.Breath || d(6) >= 5
+		if f.Breath && g.breathe(f, g.ways(f.ID, steps, m.Nimble), go_) {
+			return
+		}
+	}
+	count := m.Count
+	if solo {
+		count = 1
+	}
+	for i := range count {
+		ways := g.ways(f.ID, steps, m.Nimble)
+		p := g.think(f, ways)
+		if p.who == nil {
+			if i > 0 || steps == 0 || len(g.standing()) == 0 {
+				return
+			}
+			ways, to := g.chase(f, 2*steps)
+			if to != at[f.ID] {
+				g.event("", "%s runs closer.", "%s berlari mendekat.", f.Name)
+			}
+			go_(ways, to)
+			return
+		}
+		if !go_(ways, p.to) {
+			return
+		}
+		g.foeStrike(f, p.who, p.blow)
+	}
+}
+
+// breathe walks to where the breath catches the most heroes. It reports false when it would catch none.
+func (g *Party) breathe(f *Foe, ways map[int]way, walk func(map[int]way, int) bool) bool {
+	b, here := f.monster().Breath, g.Combat.Spots[f.ID]
+	to, best := here, Area{}
+	for sq, w := range ways {
+		if sq != here && !g.open(sq) {
+			continue
+		}
+		for _, a := range g.areas(sq, false, "cone", 0) {
+			if a.score -= w.cost; best.Hits == nil || a.score > best.score {
+				to, best = sq, a
+			}
+			break
+		}
+	}
+	if best.Hits == nil {
+		return false
+	}
+	if !walk(ways, to) {
+		return true
+	}
+	f.Breath = false
+	dmg := roll(b.Dmg, false)
+	if len(g.Seats) == 1 {
+		dmg = (dmg + 1) / 2
+	}
+	g.event("fight", "%s uses %s!", "%s memakai %s!", f.Name, b.Name)
+	for _, s := range g.standing() {
+		if best.hits(s.ID) {
+			g.blast(s, dmg, b.Save, b.DC, b.Type, b.Name, f.Name)
+		}
+	}
+	return true
+}
+
+// blast is an area that catches a hero, who takes half with a good save.
+func (g *Party) blast(s *Seat, dmg int, save string, dc int, kind, why, by string) {
+	if g.heroSave(s, save, dc, why, false) {
+		dmg /= 2
+	}
+	g.event("bad", "%s takes %d damage.", "%s menerima %d kerusakan.", s.Hero.Name, g.hurtHero(s, dmg, kind, by))
+}
+
+func (g *Party) foeStrike(f *Foe, s *Seat, a Blow) {
+	from, to := g.Combat.Spots[f.ID], g.Combat.Spots[s.ID]
+	cover, _ := g.sight(from, to)
+	ac, n := s.Sheet().AC+cover, apart(from, to)
+	pack := f.monster().Pack && slices.ContainsFunc(g.bodies(), func(b body) bool { return !b.hero && b.able && b.id != f.ID && apart(b.at, to) <= 1 })
+	r := d20(a.Hit, pack || s.Effects.has("reckless", "restrained") || s.Effects.has(helpless...),
+		s.Effects.has("dodge", "hidden") || f.Effects.has("restrained", "poisoned", "prone", "sapped") || n > a.Range || (a.Long > a.Range && g.pressed(false, from)), false)
+	f.Effects.drop("sapped")
+	far := ""
+	if a.Long > a.Range {
+		far = g.tr(" from a distance", " dari jauh")
+	}
+	crit := r.Pick == 20
+	if !crit && (r.Pick == 1 || r.Total < ac) {
+		g.event("", "%s attacks %s%s and misses (%d against AC %d).", "%s menyerang %s%s tapi meleset (%d melawan AC %d).", f.Name, s.Hero.Name, far, r.Total, ac)
+		return
+	}
+	dmg := g.hurtHero(s, roll(a.Dmg, crit), a.Type, f.Name)
+	if a.Plus != "" {
+		dmg += g.hurtHero(s, roll(a.Plus, crit), a.PlusType, f.Name)
+	}
+	if crit {
+		g.event("bad", "%s lands a critical hit on %s%s for %d damage.", "Serangan telak! %s mengenai %s%s, %d kerusakan.", f.Name, s.Hero.Name, far, dmg)
+	} else {
+		g.event("bad", "%s hits %s%s for %d damage (%d against AC %d).", "%s mengenai %s%s, %d kerusakan (%d melawan AC %d).", f.Name, s.Hero.Name, far, dmg, r.Total, ac)
+	}
+}
+
+/* ---------- what the acting player sees ---------- */
+
+type squareView struct {
+	At   int      `json:"at"`
+	Cost int      `json:"cost"`
+	Via  []int    `json:"via"`
+	Risk []string `json:"risk,omitempty"` // foes that get a free attack
+}
+
+type boardView struct {
+	Reach []squareView              `json:"reach"`
+	Aims  map[string]map[string]Aim `json:"aims"`  // weapon or spell, then foe
+	Areas map[string][]Area         `json:"areas"` // spell or breath
+	Near  []string                  `json:"near"`  // friends close enough to touch
+}
+
+func (g *Party) board(s *Seat) *boardView {
+	c, sh := g.Combat, s.Sheet()
+	here, free := c.Spots[s.ID], c.Turn.Free || s.Effects.has("hidden")
+	v := &boardView{Aims: map[string]map[string]Aim{}, Areas: map[string][]Area{}, Reach: []squareView{}}
+	ways := g.ways(s.ID, c.Turn.Steps, free)
+	for sq := range cols * rows {
+		if w := ways[sq]; w.cost > 0 && g.open(sq) {
+			q := squareView{At: sq, Cost: w.cost, Via: route(ways, sq)}
+			if !free {
+				q.Risk = g.leaving(true, here, q.Via)
+			}
+			v.Reach = append(v.Reach, q)
+		}
+	}
+	aims := func(id string, a Attack) {
+		v.Aims[id] = map[string]Aim{}
+		for _, f := range c.living() {
+			if x, err := g.aim(s, f, a); err == nil {
+				v.Aims[id][f.ID] = x
+			}
+		}
+	}
+	for _, a := range sh.Attacks {
+		aims(a.ID, a)
+	}
+	for _, id := range slices.Concat(sh.Cantrips, sh.Spells) {
+		if sp := rules.Spells[id]; !s.canCast(id) {
+			continue
+		} else if sp.Area != "" {
+			v.Areas[id] = g.areas(here, true, sp.Area, sp.Size/5)
+		} else if sp.hostile() {
+			aims(id, sh.spell(id))
+		}
+	}
+	if sh.Breath != "" {
+		v.Areas["breath"] = g.areas(here, true, "cone", 0)
+	}
+	for _, x := range g.Seats {
+		if x != s && !x.Dead && apart(here, c.Spots[x.ID]) <= 1 {
+			v.Near = append(v.Near, x.ID)
+		}
+	}
+	return v
+}
