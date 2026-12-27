@@ -153,7 +153,7 @@ func (g *Party) nextTo(f *Foe) string {
 // touches reports whether a hero can help a friend from where they stand. Outside fights they always can.
 func (g *Party) touches(s, x *Seat, squares int) error {
 	if g.Combat != nil && apart(g.Combat.Spots[s.ID], g.Combat.Spots[x.ID]) > squares {
-		return bad("%s is too far away. Move closer first.", x.Hero.Name)
+		return bad("That friend is too far away. Move closer first.")
 	}
 	return nil
 }
@@ -402,11 +402,11 @@ func (g *Party) aim(s *Seat, f *Foe, a Attack) (Aim, error) {
 	from, to := g.Combat.Spots[s.ID], g.Combat.Spots[f.ID]
 	n := apart(from, to)
 	if n > a.Long {
-		return Aim{}, bad("%s is out of reach. Move closer first.", f.Name)
+		return Aim{}, bad("That foe is out of reach.")
 	}
 	cover, ok := g.sight(from, to)
 	if !ok {
-		return Aim{}, bad("%s cannot be seen from here.", f.Name)
+		return Aim{}, bad("You cannot see that foe from here.")
 	}
 	near, shot, has := n <= 1, a.Range > 1 && (a.Ranged || n > 1), f.Effects.has
 	plus := has(helpless...) || has("outlined", "restrained", "exposed", "vexed") || (has("prone") && near) || f.helped(s) ||

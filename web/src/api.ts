@@ -8,7 +8,13 @@ export type GameCard = { code: string; title: string; theme: string; status: Gam
 type Effects = { effects: { id: string }[] };
 export type Seat = Effects & { id: string; player: string; hero: Hero; sheet: Sheet; abilities: Power[]; castable: string[]; hp: number; temp: number; slots: number[]; free: Record<string, number>; dead: boolean; inspiration: boolean; armed: boolean; /** Rolls their own dice. */ manual?: boolean };
 export type Foe = Effects & { id: string; type: string; name: string; hp: number; max: number; fled?: boolean };
-export type Turn = { id: string; action: number; bonus: number; attacks: number; cast: boolean };
+export type Turn = { id: string; action: number; bonus: number; attacks: number; cast: boolean; /** Squares left to walk. */ steps: number };
+/** How an attack on a foe looks from here: the die needed, two dice or one, and the cover. */
+export type Aim = { need?: number; adv?: number; cover?: number };
+/** One way to aim a spell that fills several squares. */
+export type Area = { at: number; cells: number[]; hits: string[] };
+/** What the acting player can do on the board. A square is row times 8 plus column. */
+export type Board = { reach: { at: number; cost: number; via: number[]; /** Foes that may hit once on the way. */ risk?: string[] }[]; aims: Record<string, Record<string, Aim>>; areas: Record<string, Area[] | null>; /** Friends close enough to touch. */ near: string[] | null };
 export type Entry = { id: number } & (
   | { t: 'narration'; text: string }
   | { t: 'say'; who: string; text: string }
@@ -23,7 +29,7 @@ export type Game = {
   /** The player's own group first. */
   groups: Group[]; roads: Road[] | null; at: number; /** Minutes walked since the last sleep. */ walked: number;
   code: string; title: string; status: 'playing' | 'won' | 'lost'; busy: boolean; stuck?: boolean; epilogue?: string; options?: string[]; rests?: { short: number; long: number };
-  seats: Seat[]; place: string; seen: string[]; cleared: string[]; log: Entry[]; combat: { foes: Foe[]; turn: Turn | null } | null;
+  seats: Seat[]; place: string; seen: string[]; cleared: string[]; log: Entry[]; combat: { foes: Foe[]; order: { id: string; hero: boolean }[]; at: number; round: number; turn: Turn | null; scene: string; map: string[]; spots: Record<string, number> } | null; board?: Board | null;
   /** Whose turn it is outside a fight. Null when anyone may act. */
   turn?: { id: string; action: number } | null;
   /** A die the game is waiting for a player to roll. */

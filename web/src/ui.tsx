@@ -84,7 +84,8 @@ export const Glossary = () => <details><summary>{t`What do these words mean?`}</
 
 const race = (h: Pick<Hero, 'species' | 'lineage'>) => { const s = SPECIES[h.species]; return t(['elf', 'gnome'].includes(h.species) && h.lineage ? s.lineages![h.lineage].name : s.name); };
 export const who = (h: Pick<Hero, 'species' | 'lineage' | 'cls'>) => t`${race(h)} ${CLASSES[h.cls].name}`;
-export const toHit = (a: Attack) => t`${signed(a.hit)} to hit, ${a.dmg.replace(/1d1$/, '1') + (a.bonus ? signed(a.bonus) : '')} damage`;
+export const harm = (a: Attack) => a.dmg.replace(/1d1$/, '1') + (a.bonus ? signed(a.bonus) : '');
+export const toHit = (a: Attack) => t`${signed(a.hit)} to hit, ${harm(a)} damage`;
 export const purse = (h: Hero) => t`Gold: ${h.gold}. Healing potions: ${h.potions}.`;
 /** What a spell does, in words and numbers. */
 export function spellText(s: Spell) {

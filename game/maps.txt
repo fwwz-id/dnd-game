@@ -73,7 +73,7 @@ gate     graveyard quarry harbour  reef
 wreck    tower    castle   pass     bridge
 OwwOOwwO ##.DD.## #P.DD.P# ##....## T......T
 w......w #S....S# #......# #..r..## .b....b.
-..CC..X. #......# ..P..P.. ...#...# ###..###
+..XX..X. #......# ..P..P.. ...#...# ###..###
 .r...... ..P..P.. .r....r. .r.##.r. OOF..FOO
 ##.##.## ...rr... ##.##.## ##....## OOF..FOO
 ...r.... ..P..P.. #......# ...r.... OOF..FOO

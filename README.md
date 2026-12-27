@@ -74,6 +74,6 @@ A hero can be on one adventure at a time, so two games never overwrite each othe
 
 ## Rules and simplifications
 
-Based on the D&D System Reference Document 5.2.1 (the 2024 rules). Levels 1 to 5. To keep it playable on a phone there is no grid or movement distance, area spells hit a fixed number of foes, and subclasses, Wild Shape and most feats are not in yet. Level 4 raises your main ability, and new spells are chosen for you. Solo heroes face weaker foes. If the whole party falls, they wake up at the start and lose half their gold instead of dying for good.
+Based on the D&D System Reference Document 5.2.1 (the 2024 rules). Levels 1 to 5. Fights are on a board of 8 by 10 squares of 1.5 m (`game/grid.go`), with one map for every kind of place in `game/maps.txt`. Large monsters take one square too, and subclasses, Wild Shape and most feats are not in yet. Level 4 raises your main ability, and new spells are chosen for you. Solo heroes face weaker foes. If the whole party falls, they wake up at the start and lose half their gold instead of dying for good.
 
 This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode. This project is not affiliated with or endorsed by Wizards of the Coast.
