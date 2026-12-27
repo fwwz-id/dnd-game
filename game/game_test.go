@@ -65,21 +65,26 @@ func play(g *Party, s *Seat, act Action, narrate Narrate) error {
 	return g.Run(context.Background(), s, act, narrate, func() {}, func(string) {})
 }
 
-// press picks a button like a player would: heal when low, try everything now and then, else attack.
+// press picks a button like a player would: heal when low, try everything now and then, else walk up and attack.
 func press(g *Party, s *Seat) Action {
-	sh, t := s.Sheet(), g.Combat.Turn
+	sh, t, b := s.Sheet(), g.Combat.Turn, g.board(s)
 	if s.HP < sh.HPMax/2 && s.Hero.Potions > 0 && t.Bonus > 0 {
 		return Action{Type: "potion"}
 	}
 	var acts []Action
 	for _, a := range g.abilities(s) {
 		ready := a.Cost == "free" && (a.ID != "surge" || t.Action == 0) || a.Cost == "bonus" && t.Bonus > 0 || a.Cost == "action" && t.Action > 0
-		if a.Left > 0 && ready && a.ID != "inspire" && !(a.ID == "layonhands" && s.HP >= sh.HPMax) {
+		safe := a.ID != "breath" || len(b.Areas["breath"]) > 0
+		walks := slices.Contains([]string{"dash", "disengage", "dodge", "help"}, a.ID)
+		if a.Left > 0 && a.Off == "" && ready && safe && (!walks || rand.IntN(20) == 0) && a.ID != "inspire" && !(a.ID == "layonhands" && s.HP >= sh.HPMax) {
 			acts = append(acts, Action{Type: "ability", ID: a.ID})
 		}
 	}
 	for _, id := range slices.Concat(sh.Cantrips, sh.Spells) {
 		sp := rules.Spells[id]
+		if sp.hostile() && len(b.Aims[id]) == 0 && (len(b.Areas[id]) == 0 || b.Areas[id][0].score < 10) {
+			continue
+		}
 		if sp.Kind != "story" && s.canCast(id) && (sp.Bonus && t.Bonus > 0 || !sp.Bonus && t.Action > 0) && !(sp.Level > 0 && t.Cast && s.Free[id] == 0) {
 			acts = append(acts, Action{Type: "cast", Spell: id})
 		}
@@ -87,10 +92,37 @@ func press(g *Party, s *Seat) Action {
 	if len(acts) > 0 && rand.Float64() < 0.6 {
 		return acts[rand.IntN(len(acts))]
 	}
-	if t.Action > 0 || t.Attacks > 0 {
-		return Action{Type: "attack", Weapon: sh.Attacks[0].ID}
+	if t.Action == 0 && t.Attacks == 0 {
+		return Action{Type: "end"}
+	}
+	if len(b.Aims[sh.Attacks[0].ID]) == 0 && t.Steps > 0 {
+		if to := closer(g, s, t.Steps); to != g.Combat.Spots[s.ID] {
+			return Action{Type: "walk", At: &to}
+		}
+	}
+	for _, a := range sh.Attacks {
+		if len(b.Aims[a.ID]) > 0 {
+			return Action{Type: "attack", Weapon: a.ID}
+		}
+	}
+	if t.Action > 0 && t.Steps == 0 {
+		return Action{Type: "ability", ID: "dash"}
 	}
 	return Action{Type: "end"}
+}
+
+// closer is the square on the way to the nearest foe that a hero can still reach.
+func closer(g *Party, s *Seat, steps int) int {
+	ways, goal, cost := g.ways(s.ID, 99, true), g.Combat.Spots[s.ID], 999
+	for sq, w := range ways {
+		if g.pressed(true, sq) && w.cost < cost && (w.cost == 0 || g.open(sq)) {
+			goal, cost = sq, w.cost
+		}
+	}
+	for ways[goal].cost > steps || ways[goal].cost > 0 && !g.open(goal) {
+		goal = ways[goal].from
+	}
+	return goal
 }
 
 func sane(t *testing.T, g *Party) {

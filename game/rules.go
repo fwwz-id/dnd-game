@@ -26,6 +26,7 @@ type Lineage struct {
 	Giant       string   `json:"giant"`
 	Feat        string   `json:"feat"`
 	ExtraSkills int      `json:"extraSkills"`
+	Speed       int      `json:"speed"`
 }
 
 type Species struct {
@@ -40,6 +41,7 @@ type Species struct {
 	Lucky          bool               `json:"lucky"`
 	Inspiration    bool               `json:"inspiration"`
 	Relentless     bool               `json:"relentless"`
+	Speed          int                `json:"speed"` // 30 when left out. All distances here are in feet.
 }
 
 type Background struct {
@@ -61,6 +63,8 @@ type Weapon struct {
 	Finesse bool   `json:"finesse"`
 	Ranged  bool   `json:"ranged"`
 	Mastery string `json:"mastery"`
+	Range   int    `json:"range"` // for shooting or throwing
+	Long    int    `json:"long"`  // with disadvantage
 }
 
 type Armor struct {
@@ -94,7 +98,8 @@ type Class struct {
 }
 
 // Spell kinds: attack | save | missile | heal | ward | control | mark | story.
-// Up is the extra dice per higher slot.
+// Up is the extra dice per higher slot. Areas are a cone or a wave from the hero,
+// or a ball or cube further away.
 type Spell struct {
 	Level    int      `json:"level"`
 	Name     string   `json:"name"`
@@ -103,7 +108,6 @@ type Spell struct {
 	Save     string   `json:"save"`
 	Dmg      string   `json:"dmg"`
 	Type     string   `json:"type"`
-	Targets  int      `json:"targets"`
 	Beams    bool     `json:"beams"`
 	Half     bool     `json:"half"`
 	Up       string   `json:"up"`
@@ -113,29 +117,43 @@ type Spell struct {
 	Self     bool     `json:"self"`
 	Conc     bool     `json:"conc"`
 	Once     bool     `json:"once"`
-	Max      int      `json:"max"`
 	Bonus    bool     `json:"bonus"`
 	Humanoid bool     `json:"humanoid"`
 	AddMod   bool     `json:"addMod"`
 	Drain    bool     `json:"drain"`
+	Range    int      `json:"range"`
+	Area     string   `json:"area"`
+	Size     int      `json:"size"`
+}
+
+// hostile spells need a foe.
+func (s *Spell) hostile() bool { return s.Kind != "heal" && s.Kind != "ward" && s.Kind != "story" }
+
+// Blow is an attack by a monster.
+type Blow struct {
+	Name     string `json:"name"`
+	Hit      int    `json:"hit"`
+	Dmg      string `json:"dmg"`
+	Type     string `json:"type"`
+	Plus     string `json:"plus"`
+	PlusType string `json:"plusType"`
+	Range    int    `json:"range"` // in feet, and in squares once loaded
+	Long     int    `json:"long"`
 }
 
 type Monster struct {
-	Name      string `json:"name"`
-	Kind      string `json:"kind"`
-	AC        int    `json:"ac"`
-	HP        int    `json:"hp"`
-	Abilities [6]int `json:"abilities"` // in the order of AbilityKeys
-	XP        int    `json:"xp"`
-	Count     int    `json:"count"` // attacks per turn
-	Attack    struct {
-		Name     string `json:"name"`
-		Hit      int    `json:"hit"`
-		Dmg      string `json:"dmg"`
-		Type     string `json:"type"`
-		Plus     string `json:"plus"`
-		PlusType string `json:"plusType"`
-	} `json:"attack"`
+	Name      string   `json:"name"`
+	Kind      string   `json:"kind"`
+	AC        int      `json:"ac"`
+	HP        int      `json:"hp"`
+	Abilities [6]int   `json:"abilities"` // in the order of AbilityKeys
+	XP        int      `json:"xp"`
+	Count     int      `json:"count"` // attacks per turn
+	Attack    Blow     `json:"attack"`
+	Shot      *Blow    `json:"shot"`   // from a distance
+	Speed     int      `json:"speed"`  // 30 when left out
+	Pack      bool     `json:"pack"`   // bites better next to a friend
+	Nimble    bool     `json:"nimble"` // slips away without a free attack
 	Humanoid  bool     `json:"humanoid"`
 	Fortitude bool     `json:"fortitude"`
 	Immune    []string `json:"immune"`
@@ -175,6 +193,15 @@ var skillKeys, spellKeys, monsterKeys []string
 func init() {
 	if err := json.Unmarshal(rulesJSON, &rules); err != nil {
 		panic(err)
+	}
+	for id, m := range rules.Monsters {
+		m.Speed = cmp.Or(m.Speed, 30)
+		m.Attack.Range = cmp.Or(m.Attack.Range, 5) / 5
+		m.Attack.Long = m.Attack.Range
+		if m.Shot != nil {
+			m.Shot.Range, m.Shot.Long = m.Shot.Range/5, m.Shot.Long/5
+		}
+		rules.Monsters[id] = m
 	}
 	skillKeys = slices.Sorted(maps.Keys(rules.Skills))
 	spellKeys = slices.Sorted(maps.Keys(rules.Spells))
@@ -348,6 +375,8 @@ type Attack struct {
 	Ranged  bool   `json:"ranged"`
 	Finesse bool   `json:"finesse"`
 	Mastery string `json:"mastery"`
+	Range   int    `json:"range"` // in squares
+	Long    int    `json:"long"`
 
 	spell, drain bool
 	rider        string
@@ -365,6 +394,7 @@ type Sheet struct {
 	HPMax          int            `json:"hpMax"`
 	AC             int            `json:"ac"`
 	Init           int            `json:"init"`
+	Speed          int            `json:"speed"` // in squares
 	Attacks        []Attack       `json:"attacks"`
 	AttacksPerTurn int            `json:"attacksPerTurn"`
 	Cantrips       []string       `json:"cantrips"`
@@ -380,6 +410,23 @@ type Sheet struct {
 	Giant          string         `json:"giant"`
 	Features       []string       `json:"features"`
 	ArmorName      string         `json:"armorName"`
+}
+
+// melee is what a hero hits with when a foe walks away.
+func (s *Sheet) melee() Attack {
+	for _, a := range s.Attacks {
+		if !a.Ranged {
+			a.Range, a.Long = 1, 1
+			return a
+		}
+	}
+	return s.Attacks[0]
+}
+
+// spell is an attack spell as an attack, without its dice.
+func (s *Sheet) spell(id string) Attack {
+	sp := rules.Spells[id]
+	return Attack{Name: sp.Name, Hit: s.SpellHit, Type: sp.Type, Ranged: sp.Range > 5, Range: sp.Range / 5, Long: sp.Range / 5, spell: true, rider: sp.Rider, drain: sp.Drain}
 }
 
 func (s *Sheet) knows(spell string) bool {
@@ -464,7 +511,7 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 
 	for _, id := range c.Weapons {
 		w := rules.Weapons[id]
-		a := Attack{ID: id, Name: w.Name, Dmg: w.Dmg, Ability: "str", Type: w.Type, Ranged: w.Ranged, Finesse: w.Finesse}
+		a := Attack{ID: id, Name: w.Name, Dmg: w.Dmg, Ability: "str", Type: w.Type, Ranged: w.Ranged, Finesse: w.Finesse, Range: max(1, w.Range/5), Long: max(1, w.Long/5)}
 		if w.Ranged || ((w.Finesse || h.Cls == "monk") && dex > s.Mods["str"]) {
 			a.Ability = "dex"
 		}
@@ -503,6 +550,10 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	}
 	for l := 1; l <= h.Level; l++ {
 		s.Features = append(s.Features, c.Features[l]...)
+	}
+	s.Speed = cmp.Or(ln.Speed, sp.Speed, 30) / 5
+	if slices.Contains(s.Features, "Unarmored Movement") || slices.Contains(s.Features, "Fast Movement") {
+		s.Speed += 2
 	}
 	if slices.Contains(s.Features, "Extra Attack") {
 		s.AttacksPerTurn = 2

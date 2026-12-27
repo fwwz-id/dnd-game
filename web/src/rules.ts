@@ -8,12 +8,12 @@ type Lineage = { name: string; note?: string; breath?: string; cantrips?: string
 type Species = { name: string; blurb: string; traits: string[]; lineageLabel?: string; lineages?: Record<string, Lineage>; extraSkills?: number; extraSkillFrom?: string[] };
 type Class = { name: string; blurb: string; prime: Ability[]; pick: number; skills: string[]; weapons: string[]; items?: string[]; cast?: Ability; cantrips?: number; spells?: number; features: Record<string, string[]> };
 type Background = { name: string; blurb: string; abilities: Ability[]; skills: string[]; cantrips?: string[]; free?: Record<string, number>; castWith?: Ability; feat: string };
-export type Spell = { name: string; level: number; classes: string[]; kind: string; text: string; type?: string; dmg?: string; bonus?: boolean; party?: boolean; self?: boolean; effect?: string };
-export type Attack = { id: string; name: string; hit: number; dmg: string; bonus: number; type: string };
-export type Power = { id: string; name: string; cost: 'free' | 'bonus' | 'action'; left: number; note: string };
+export type Spell = { name: string; level: number; classes: string[]; kind: string; text: string; type?: string; dmg?: string; bonus?: boolean; party?: boolean; self?: boolean; effect?: string; /** In feet, five to a square. */ range?: number; area?: string };
+export type Attack = { id: string; name: string; hit: number; dmg: string; bonus: number; type: string; /** In squares. */ range: number };
+export type Power = { id: string; name: string; cost: 'free' | 'bonus' | 'action'; left: number; note: string; /** Why it cannot be used now. */ off?: string };
 export type Draft = { step: number; species: string; lineage: string | null; cls: string; background: string; look: number; name: string; bio: string; method: 'array' | 'points'; base: Scores; bonus: Partial<Scores>; skills: string[]; cantrips: string[]; spells: string[] };
 export type Hero = Omit<Draft, 'step' | 'method'> & { id: string; level: number; xp: number; gold: number; potions: number; items: string[]; victories: number };
-export type Sheet = { hpMax: number; ac: number; init: number; spellDC: number; mods: Scores; scores: Scores; saves: Scores; skills: Record<string, number>; trained: string[]; attacks: Attack[]; cantrips: string[]; spells: string[]; slots: number[]; features: string[]; armorName: string };
+export type Sheet = { hpMax: number; ac: number; init: number; spellDC: number; mods: Scores; scores: Scores; saves: Scores; skills: Record<string, number>; trained: string[]; attacks: Attack[]; attacksPerTurn: number; cantrips: string[]; spells: string[]; slots: number[]; features: string[]; armorName: string };
 type Build = Pick<Draft, 'species' | 'lineage' | 'cls' | 'background'>;
 type Suggestion = Pick<Draft, 'base' | 'bonus' | 'skills' | 'cantrips' | 'spells'>;
 

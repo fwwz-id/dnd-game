@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { hero, type Style } from '../src/heroes.ts';
+import { LETTERS, ground } from '../src/board.ts';
 import { SCENES, backdropOf, iconOf, sceneFor } from '../src/scenes.ts';
 import { MAP, building, foe, scene, terrain, vista } from '../src/world.ts';
 
@@ -36,4 +37,14 @@ test('the server chooses the scene, then the words, then the kind of story', () 
   assert.equal(sceneFor({ id: 'inn', name: 'The Inn', scene: 'castle' }, 'forest'), 'castle');
   assert.equal(sceneFor({ id: 'x', name: 'Pasar Malam', scene: 'toString' }, 'forest'), 'market');
   assert.deepEqual(['forest', 'crypt', 'coast', 'mountain', 'other'].map(theme => sceneFor({ id: 'zork', name: null }, theme)), ['forest', 'graveyard', 'harbour', 'pass', 'forest']);
+});
+
+test('everything on the maps of fights can be drawn in every style', () => {
+  const maps = readFileSync(new URL('../../game/maps.txt', import.meta.url), 'utf8').split('\n\n').map(block => block.trim().split('\n').map(line => line.split(/\s+/)));
+  const drawn = maps.flatMap(([names, ...rows]) => names.map((scene, i) => ({ scene, map: rows.map(r => r[i]) })));
+  assert.deepEqual(drawn.map(d => d.scene).sort(), [...SCENES].sort());
+  for (const { scene, map } of drawn) {
+    assert.deepEqual([...map.join('')].filter(k => !LETTERS.has(k)), [], scene);
+    for (const style of STYLES) whole(ground(map, scene, style), `${style} ${scene}`);
+  }
 });

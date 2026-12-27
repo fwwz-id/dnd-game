@@ -180,6 +180,9 @@ func (g *Party) userPrompt(now string) string {
 			for _, e := range f.Effects {
 				state += ", " + e.ID
 			}
+			if near := g.nextTo(f); near != "" {
+				state += ", standing next to " + near
+			}
 			fmt.Fprintf(b, "- %s [id %s] %s\n", f.Name, f.ID, state)
 		}
 	} else {
@@ -848,6 +851,7 @@ func (g *Party) View(player string) []byte {
 		Groups    []groupView   `json:"groups"` // the player's own first
 		Roads     []roadView    `json:"roads"`
 		Turn      *Turn         `json:"turn"` // outside fights
+		Board     *boardView    `json:"board"`
 		// These hide what only the server may know.
 		Notes   struct{} `json:"notes,omitempty"`
 		Parties struct{} `json:"parties,omitempty"`
@@ -859,6 +863,9 @@ func (g *Party) View(player string) []byte {
 		if g.Roll != nil {
 			v.Turn.ID = g.Roll.ID // the turn has moved on for the narrator, but not for players while the die is out
 		}
+	}
+	if s := g.Acting(); s != nil && g.Combat != nil && s.ID == player {
+		v.Board = g.board(s)
 	}
 	near := g.here()
 	show := func(p *Place) {

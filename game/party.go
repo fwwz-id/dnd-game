@@ -65,6 +65,12 @@ func (g *Game) Loaded(data []byte) error {
 	}
 	for _, p := range g.Parties {
 		p.Game, p.Busy, p.Roll = g, false, nil
+		if c := p.Combat; c != nil && c.Map == nil { // saved before fights had a board
+			p.lay()
+			if s := p.Acting(); s != nil {
+				c.Turn.Steps = s.Sheet().Speed
+			}
+		}
 	}
 	return nil
 }
@@ -317,6 +323,11 @@ func (g *Party) meet() {
 			}
 		}
 		g.Seats, g.Seen = append(g.Seats, o.Seats...), union(g.Seen, o.Seen)
+		for _, s := range late {
+			if g.Combat != nil {
+				g.enter(s.ID, true)
+			}
+		}
 		g.At, g.Walked = max(g.At, o.At), max(g.Walked, o.Walked)
 		g.Rests.Short, g.Rests.Long = max(g.Rests.Short, o.Rests.Short), max(g.Rests.Long, o.Rests.Long)
 		g.Stuck = g.Stuck || o.Stuck
