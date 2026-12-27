@@ -2,19 +2,19 @@
 import { hero, outlined, oval, path, shade, type Style } from './heroes.ts';
 
 type Table<T> = Record<string, T>;
-type Paint = Table<string>;
+export type Paint = Table<string>;
 /** Wall, roof, roof shade, wood, light, stone, stone shade, then tree, tree light, ink. */
-const PAINT: Record<Style, Paint> = {
+export const PAINT: Record<Style, Paint> = {
   dark: { wall: '#4a4a58', roof: '#5c2d2a', roof2: '#371a1c', wood: '#2a1a14', glow: '#ffc566', stone: '#565b6c', stone2: '#363a49', tree: '#1b2c33', tree2: '#2f4a52', ink: 'none' },
   story: { wall: '#f3e3bb', roof: '#b8584a', roof2: '#8a3a30', wood: '#7a5232', glow: '#f0c25a', stone: '#c9bda2', stone2: '#9d8f76', tree: '#8fa56c', tree2: '#c2cc97', ink: '#3a2417' },
   pixel: { wall: '#efdcb4', roof: '#c8443c', roof2: '#8f2c38', wood: '#7a4a2a', glow: '#ffd95a', stone: '#a8a0b2', stone2: '#6d6680', tree: '#1f6b47', tree2: '#46b062', ink: '#1c1226' },
   cute: { wall: '#fff0d0', roof: '#ff6b5a', roof2: '#d9433f', wood: '#a0643a', glow: '#ffd84d', stone: '#c3c9dc', stone2: '#949cba', tree: '#3fae5c', tree2: '#8be07c', ink: '#3b2145' },
 };
-const WIDTH: Record<Style, number> = { dark: 0, story: 1.7, pixel: 3, cute: 3 };
+export const WIDTH: Record<Style, number> = { dark: 0, story: 1.7, pixel: 3, cute: 3 };
 
-const box = (x: number, y: number, w: number, h: number) => `M${x} ${y}h${w}v${h}h${-w}Z`;
+export const box = (x: number, y: number, w: number, h: number) => `M${x} ${y}h${w}v${h}h${-w}Z`;
 /** Buildings and landmarks, standing on 0,0. About 80 wide and 70 high. */
-const BUILD: Table<(c: Paint, w: number) => string> = {
+export const BUILD: Table<(c: Paint, w: number) => string> = {
   inn: (c, w) => path('M-34 0V-28H30V0Z', c.wall, c.ink, w) + path(box(12, -46, 9, -22), c.stone, c.ink, w) + path('M-42 -26L-26 -56H24L40 -26Z', c.roof, c.ink, w) + path('M10 -55H23L38 -27H18Z', c.roof2) + path(box(-28, -20, 9, 10) + box(-14, -20, 9, 10) + box(16, -20, 9, 10), c.glow, c.ink, w) + path('M0 0V-18Q6 -24 12 -18V0Z', c.wood, c.ink, w) + path('M-34 -22H-46V-18', 'none', c.wood, 3) + oval(-46, -11, 6, 6, c.glow, c.ink, w),
   house: (c, w) => path('M-24 0V-26H24V0Z', c.wall, c.ink, w) + path('M-32 -24L0 -52L32 -24Z', c.roof, c.ink, w) + path('M0 -51L31 -25H8Z', c.roof2) + path(box(-17, -18, 10, 10), c.glow, c.ink, w) + path(box(4, -18, 12, 18), c.wood, c.ink, w),
   road: (c, w) => path('M0 0V-46', 'none', c.ink === 'none' ? c.wood : c.ink, 6 + w) + path('M0 0V-46', 'none', c.wood, 6) + path('M-6 -44H24L32 -36L24 -28H-6Z', c.wall, c.ink, w) + path('M6 -25H-24L-32 -17L-24 -9H6Z', c.roof, c.ink, w),
@@ -33,20 +33,13 @@ const BUILD: Table<(c: Paint, w: number) => string> = {
   bridge: (c, w) => path('M-42 0V-14Q0 -44 42 -14V0H26Q0 -26 -26 0Z', c.stone, c.ink, w) + path('M-42 -18Q0 -48 42 -18M-30 -20V-32M0 -32V-44M30 -20V-32', 'none', c.ink === 'none' ? c.stone2 : c.ink, 4),
   peak: (c, w) => path('M-44 2L-10 -54L6 -34L16 -46L44 2Z', c.stone, c.ink, w) + path('M-10 -53L5 -34L15 -45L42 1H4Z', c.stone2) + path('M-24 -31L-10 -54L4 -36L-4 -28L-11 -36L-17 -26Z', '#fff', c.ink, w),
 };
-/** A place is named by the story, so its picture is a guess from words in its id and name. */
-const WORDS: [words: RegExp, art: string][] = [
-  [/\binn\b|tavern|\bpub\b|alehouse|spoon|penginapan|kedai/, 'inn'], [/\bmill|kincir/, 'mill'], [/loft|barn|farm|stable|lumbung/, 'barn'], [/cellar|stairs|vault|tomb|crypt|deep|dungeon|makam/, 'cellar'], [/grave|barrow|cemetery|kubur/, 'graves'],
-  [/chapel|church|temple|shrine|abbey|kuil/, 'chapel'], [/gate|door|gerbang/, 'gate'], [/tower|keep|castle|fort|lighthouse|menara/, 'tower'], [/harbou?r|dock|port\b|pier|pelabuhan/, 'harbour'], [/wreck|ship|boat|kapal/, 'ship'], [/reef|rock|shoal|karang/, 'reef'],
-  [/bridge|jembatan/, 'bridge'], [/road|trail|path|cross|pass\b|jalan/, 'road'], [/cave|quarry|mine|tunnel|lair|hall|den\b|gua/, 'cave'], [/peak|mount|summit|ridge|gunung/, 'peak'],
-];
-export const buildingFor = (id: string, name: string) => { const text = `${id} ${name}`.toLowerCase().replace('thornwick mill', 'mill'); return (WORDS.find(([w]) => w.test(id.toLowerCase())) || WORDS.find(([w]) => w.test(text)))?.[1] || 'house'; };
 export const building = (kind: string, style: Style) => BUILD[kind](PAINT[style], WIDTH[style]);
 
 /** The same numbers every time, so a map does not change between visits. */
-const dice = (seed: number) => () => { seed = seed + 0x6d2b79f5 | 0; let n = Math.imul(seed ^ seed >>> 15, 1 | seed); n = n + Math.imul(n ^ n >>> 7, 61 | n) ^ n; return ((n ^ n >>> 14) >>> 0) / 2 ** 32; };
+export const dice = (seed: number) => () => { seed = seed + 0x6d2b79f5 | 0; let n = Math.imul(seed ^ seed >>> 15, 1 | seed); n = n + Math.imul(n ^ n >>> 7, 61 | n) ^ n; return ((n ^ n >>> 14) >>> 0) / 2 ** 32; };
 const pine = (x: number, y: number, h: number, c: Paint, w: number) => path(`M${x} ${y}v${-h * 0.2}`, 'none', c.ink === 'none' ? '#1c1512' : c.ink, h * 0.09 + w / 2) + [0, 1, 2].map(i => { const b = y - h * 0.12 - i * h * 0.24, r = h * (0.3 - 0.065 * i); return path(`M${x - r} ${b}Q${x} ${b + h * 0.07} ${x + r} ${b}L${x} ${b - h * 0.42}Z`, c.tree, c.ink, w) + path(`M${x - r * 0.8} ${b - 1}H${x - r * 0.1}L${x} ${b - h * 0.36}Z`, c.tree2); }).join('');
 const puff = (x: number, y: number, h: number, c: Paint, w: number) => path(`M${x} ${y}v${-h * 0.4}`, 'none', c.ink, h * 0.1 + 1.5) + path(`M${x - h * 0.3} ${y - h * 0.3}C${x - h * 0.5} ${y - h * 0.6} ${x - h * 0.2} ${y - h * 1.05} ${x} ${y - h}C${x + h * 0.25} ${y - h * 1.05} ${x + h * 0.5} ${y - h * 0.6} ${x + h * 0.3} ${y - h * 0.3}C${x + h * 0.1} ${y - h * 0.2} ${x - h * 0.1} ${y - h * 0.2} ${x - h * 0.3} ${y - h * 0.3}Z`, c.tree, c.ink, w) + oval(x - h * 0.1, y - h * 0.72, h * 0.16, h * 0.13, c.tree2);
-const tree = (x: number, y: number, h: number, style: Style, c = PAINT[style]) => (style === 'dark' || style === 'pixel' ? pine : puff)(x, y, h, c, WIDTH[style] * (style === 'pixel' ? 0.6 : 1));
+export const tree = (x: number, y: number, h: number, style: Style, c = PAINT[style]) => (style === 'dark' || style === 'pixel' ? pine : puff)(x, y, h, c, WIDTH[style] * (style === 'pixel' ? 0.6 : 1));
 const grow = (kind: string, x: number, y: number, h: number, style: Style) => {
   const c = PAINT[style];
   return kind === 'tree' ? tree(x, y, h, style) : kind === 'wave' ? path(`M${x - 9} ${y}q4.500 -6 9 0t9 0`, 'none', style === 'dark' ? '#4d7a94' : '#e8fbff', 2.6)
@@ -61,7 +54,7 @@ const LAND: Table<{ ground: Record<Style, string>; grows: string; size: number; 
   coast: { ground: { dark: '#1d3c4d', story: '#bcd4c4', pixel: '#3f8fd8', cute: '#59c4ee' }, grows: 'wave', size: 20, gap: 32 },
   mountain: { ground: { dark: '#2d3646', story: '#e8dfc8', pixel: '#c4d8e8', cute: '#dff1fb' }, grows: 'peak', size: 42, gap: 42, also: 'tree' },
 };
-const SAND: Record<Style, string> = { dark: '#4a453d', story: '#efdfb4', pixel: '#e8d48e', cute: '#ffe3a3' };
+export const SAND: Record<Style, string> = { dark: '#4a453d', story: '#efdfb4', pixel: '#e8d48e', cute: '#ffe3a3' };
 const land = (theme: string) => LAND[theme] || LAND.forest;
 type Point = [x: number, y: number];
 

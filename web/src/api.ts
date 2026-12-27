@@ -6,7 +6,7 @@ export type SavedHero = Hero & { sheet: Sheet };
 export type Tale = { id: string; title: string; tagline: string; theme: string; level: number; length: string; custom: boolean };
 export type GameCard = { code: string; title: string; theme: string; status: Game['status']; place: string; heroes: (Pick<Hero, 'name' | 'species' | 'cls' | 'look'>)[] };
 type Effects = { effects: { id: string }[] };
-export type Seat = Effects & { id: string; player: string; hero: Hero; sheet: Sheet; abilities: Power[]; castable: string[]; hp: number; temp: number; slots: number[]; free: Record<string, number>; dead: boolean; inspiration: boolean; armed: boolean };
+export type Seat = Effects & { id: string; player: string; hero: Hero; sheet: Sheet; abilities: Power[]; castable: string[]; hp: number; temp: number; slots: number[]; free: Record<string, number>; dead: boolean; inspiration: boolean; armed: boolean; /** Rolls their own dice. */ manual?: boolean };
 export type Foe = Effects & { id: string; type: string; name: string; hp: number; max: number; fled?: boolean };
 export type Turn = { id: string; action: number; bonus: number; attacks: number; cast: boolean };
 export type Entry = { id: number } & (
@@ -17,7 +17,11 @@ export type Entry = { id: number } & (
 export type Game = {
   code: string; title: string; status: 'playing' | 'won' | 'lost'; busy: boolean; stuck?: boolean; epilogue?: string; options?: string[]; rests?: { short: number; long: number };
   seats: Seat[]; place: string; seen: string[]; cleared: string[]; log: Entry[]; combat: { foes: Foe[]; turn: Turn | null } | null;
-  adventure: { theme: string; goal: string; places: { id: string; name: string | null; x: number; y: number; links: string[] }[] };
+  /** Whose turn it is outside a fight. Null when anyone may act. */
+  turn?: { id: string; action: number } | null;
+  /** A die the game is waiting for a player to roll. */
+  roll?: { id: string; label: string; why?: string; bonus: number; adv: number; dc?: number } | null;
+  adventure: { theme: string; goal: string; places: { id: string; name: string | null; scene?: string; x: number; y: number; links: string[] }[] };
 };
 export type Action = { type: string; target?: string; [detail: string]: unknown };
 export type Credentials = { name: string; password: string; invite?: string };
