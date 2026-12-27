@@ -94,11 +94,11 @@ func (a *app) act(r *room, u user, seat *game.Seat, act game.Action) (err error)
 	r.publish(false)
 	var narrate game.Narrate
 	if a.ai != nil {
-		narrate = func(ctx context.Context, system, prompt string, tools []game.Tool, onText func(string)) (string, error) {
+		narrate = func(ctx context.Context, system, prompt string, tools []game.Tool, tell func(string, bool)) error {
 			if !a.spent.allow(u.ID, a.dailyTurns, 24*time.Hour) {
-				return "", oops("You have reached today’s narration limit.", "daily limit")
+				return oops("You have reached today’s narration limit.", "daily limit")
 			}
-			return a.ai.narrate(ctx, system, prompt, tools, onText)
+			return a.ai.narrate(ctx, system, prompt, tools, tell)
 		}
 	}
 	// The turn goes on when the player's phone loses its connection.

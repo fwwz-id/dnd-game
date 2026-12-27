@@ -19,8 +19,9 @@ import (
 //go:embed narrator.txt
 var instructions string
 
-// Narrate asks an AI for the story. It calls tools as it goes, and onText with the story so far.
-type Narrate func(ctx context.Context, system, prompt string, tools []Tool, onText func(string)) (string, error)
+// Narrate asks an AI for the story. It calls tools as it goes, and tell with each
+// part of the story: many times while the part grows, then once with done.
+type Narrate func(ctx context.Context, system, prompt string, tools []Tool, tell func(part string, done bool)) error
 
 // NarratorError carries a message that is safe to show to players.
 type NarratorError struct {
@@ -36,7 +37,7 @@ func (g *Game) systemPrompt() string {
 	a, b := g.Adventure, &strings.Builder{}
 	fmt.Fprintf(b, "%s\nWrite all narration and options in %s. Keep tool arguments that are ids in English.", instructions, g.Lang)
 	if g.Lang == Indonesian {
-		b.WriteString(" Write natural, modern Indonesian, the way a good Indonesian novelist would, not translated English and not Malay. Use only real, correctly spelled words and simple sentences. Players may write casual or slang Indonesian: understand it, and let the people in the world speak warmly and informally.")
+		b.WriteString(" Write the everyday Indonesian that friends speak, not translated English and not Malay. Use only real, correctly spelled words. Players may write casual or slang Indonesian: understand it, and let the people in the world speak warmly and informally. An example of the tone only, never of the content: “Kabut masih tebal di The Old Quarry waktu Wren menarik busurnya. Wus! Panahnya kena bahu serigala yang paling besar, dan serigala itu mundur sambil menggeram. Temannya belum kabur, malah pelan-pelan mendekati Borin. Mau bagaimana sekarang?”")
 	}
 	fmt.Fprintf(b, "\n\n<private_notes>\nAdventure: %s\nGoal the players know: %s\nThe truth: %s\nHow it ends: %s\nPlaces:\n", a.Title, a.Goal, a.Secret, a.Ending)
 	for _, p := range a.Places {
@@ -458,6 +459,9 @@ var (
 	halfOptions = regexp.MustCompile(`\n[\s*]*([A-Z]{1,7})$`)
 )
 
+// Finished reports whether the narrator closed the story with its OPTIONS line.
+func Finished(text string) bool { return optionsLine.MatchString(text) }
+
 // splitOptions takes the closing OPTIONS line off the story. Safe on half-streamed text.
 func splitOptions(text string) (story string, options []string) {
 	if m := optionsLine.FindStringSubmatchIndex(text); m != nil {
@@ -588,11 +592,29 @@ func (g *Game) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, on
 	}
 	system, prompt := g.systemPrompt(), g.userPrompt(now)
 	g.told(g.Seq)
-	raw, err := narrate(ctx, system, prompt, tools, func(t string) {
-		story, _ := splitOptions(t)
-		onText(story)
+	var options []string
+	growing := ""
+	err := narrate(ctx, system, prompt, tools, func(part string, done bool) {
+		text, next := splitOptions(part)
+		if !done {
+			growing = text
+			onText(text)
+			return
+		}
+		growing = ""
+		if next != nil {
+			options = next
+		}
+		// What players have read stays, also when dice or a fight come after it.
+		if text != "" {
+			g.log(Entry{T: "narration", Text: text})
+			onChange()
+		}
 	})
 	if err != nil {
+		if growing != "" {
+			g.log(Entry{T: "narration", Text: growing})
+		}
 		// Keep the facts, and let the players ask the narrator to pick up the thread.
 		var ne *NarratorError
 		if !errors.As(err, &ne) {
@@ -602,11 +624,7 @@ func (g *Game) Run(ctx context.Context, s *Seat, act Action, narrate Narrate, on
 		g.Stuck = true
 		return ne
 	}
-	text, options := splitOptions(raw)
 	g.Stuck, g.Options = false, options
-	if text != "" {
-		g.log(Entry{T: "narration", Text: text})
-	}
 	g.told(g.Seq)
 	// The AI resolved an improvised action but forgot to pass the turn.
 	if improvised && g.Combat != nil && round == g.Combat.Round && at == g.Combat.At {

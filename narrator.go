@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -159,46 +160,38 @@ func (n *narrator) ask(ctx context.Context, body map[string]any, onText func(str
 	return m, nil
 }
 
-func join(a, b string) string {
-	if a == "" || b == "" {
-		return a + b
-	}
-	return a + "\n\n" + b
-}
-
 // narrate is a game.Narrate: it lets the AI use tools until the story is told.
-func (n *narrator) narrate(ctx context.Context, system, prompt string, tools []game.Tool, onText func(string)) (string, error) {
+func (n *narrator) narrate(ctx context.Context, system, prompt string, tools []game.Tool, tell func(string, bool)) error {
 	messages := []message{{Role: "system", Content: system}, {Role: "user", Content: prompt}}
 	byName, spec := map[string]game.Tool{}, []any{}
 	for _, t := range tools {
 		byName[t.Name] = t
 		spec = append(spec, map[string]any{"type": "function", "function": map[string]any{"name": t.Name, "description": t.Description, "parameters": t.Schema}})
 	}
-	story, empty := "", false
+	told, asked := false, false
 	for range 10 {
-		m, err := n.ask(ctx, map[string]any{"messages": messages, "tools": spec, "max_tokens": 8000}, func(t string) { onText(join(story, t)) })
+		m, err := n.ask(ctx, map[string]any{"messages": messages, "tools": spec, "max_tokens": 8000}, func(t string) { tell(t, false) })
 		if err != nil {
-			return "", err
+			return err
 		}
 		if m.finish == "content_filter" {
-			return "", oops("The narrator would rather not go there. Try a different action.", "filtered")
+			return oops("The narrator would rather not go there. Try a different action.", "filtered")
+		}
+		if m.Content != "" {
+			tell(m.Content, true)
+			told = true
 		}
 		if len(m.Calls) == 0 {
-			if len(m.Content) > 200 {
-				// Smaller models often narrate before a tool call and then again after it. A full reply replaces the early draft.
-				return m.Content, nil
+			if m.Content != "" || told && asked {
+				return nil
 			}
-			if m.Content != "" {
-				return join(story, m.Content), nil
+			if asked {
+				return fmt.Errorf("empty reply (%s)", m.finish)
 			}
-			if empty {
-				return "", fmt.Errorf("empty reply (%s)", m.finish)
-			}
-			empty = true
-			messages = append(messages, message{Role: "user", Content: "Please narrate now, ending with the OPTIONS line."})
+			asked = true
+			messages = append(messages, message{Role: "user", Content: "Please narrate now, without repeating anything you already told, ending with the OPTIONS line."})
 			continue
 		}
-		story = join(story, m.Content)
 		messages = append(messages, *m)
 		for _, c := range m.Calls {
 			out, err := "", errors.New("Unknown tool.")
@@ -210,11 +203,15 @@ func (n *narrator) narrate(ctx context.Context, system, prompt string, tools []g
 			}
 			messages = append(messages, message{Role: "tool", CallID: c.ID, Content: out})
 		}
+		// A finished story that only left a note needs no second telling.
+		if game.Finished(m.Content) && !slices.ContainsFunc(m.Calls, func(c call) bool { return c.Function.Name != "remember" }) {
+			return nil
+		}
 	}
-	if story == "" {
-		return "", errors.New("too many steps")
+	if !told {
+		return errors.New("too many steps")
 	}
-	return story, nil
+	return nil
 }
 
 // write makes a new adventure from an idea.
