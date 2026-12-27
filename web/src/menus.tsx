@@ -1,4 +1,5 @@
 // The pages behind the menu bar at the bottom of a game: bag, skills, spells and party.
+import { Fragment } from 'preact';
 import { useState } from 'preact/hooks';
 import type { Action, Game, Seat } from './api';
 import { ItemArt, Portrait } from './art';
@@ -37,4 +38,10 @@ export function Spells({ me, cast, canCast }: { me: Seat; cast: (id: string) => 
     {open && <div class="detail"><b>{SPELLS[open].name}</b><p>{spellText(SPELLS[open])}</p>{canCast(open) && <Button class="btn" act={() => cast(open)}>{t`Cast ${SPELLS[open].name}`}</Button>}</div>}</>;
 }
 
-export const Party = ({ g, turn }: { g: Game; turn?: string }) => <div class="party">{g.seats.map(x => { const st = states(x); return <div key={x.id} class={`mate ${x.hp <= 0 ? 'down' : ''} ${turn === x.id ? 'turn' : ''}`}><Portrait hero={x.hero} size={48} /><div><b>{x.hero.name}</b> <small>{x.player}</small><br /><small>{x.dead ? t`Out of this adventure` : `${hpOf(x)}${x.temp ? ` +${x.temp}` : ''}, AC ${x.sheet.ac}, ${t`level ${x.hero.level}`}`}{st && `, ${st}`}</small><Bar hp={x.hp} max={x.sheet.hpMax} hero /></div></div>; })}</div>;
+/** Everyone, under the place they are at. You cannot see how friends elsewhere are doing. */
+export const Party = ({ g, turn }: { g: Game; turn?: string }) => <div class="party">{g.groups.map((x, i) => <Fragment key={x.heroes[0].id}>{g.groups.length > 1 && <h3>{g.adventure.places.find(p => p.id === x.place)?.name || t`Unknown`}{x.fighting && <small class="warn">{t`Fighting!`}</small>}</h3>}
+  {i ? x.heroes.map(h => <div key={h.id} class="mate"><Portrait hero={h} size={48} /><div><b>{h.name}</b> <small>{h.player}</small><br /><small>{t`Out of sight`}</small></div></div>) : g.seats.map(s => <Mate key={s.id} s={s} on={turn === s.id} />)}</Fragment>)}</div>;
+function Mate({ s: x, on }: { s: Seat; on: boolean }) {
+  const st = states(x);
+  return <div class={`mate ${x.hp <= 0 ? 'down' : ''} ${on ? 'turn' : ''}`}><Portrait hero={x.hero} size={48} /><div><b>{x.hero.name}</b> <small>{x.player}</small><br /><small>{x.dead ? t`Out of this adventure` : `${hpOf(x)}${x.temp ? ` +${x.temp}` : ''}, AC ${x.sheet.ac}, ${t`level ${x.hero.level}`}`}{st && `, ${st}`}</small><Bar hp={x.hp} max={x.sheet.hpMax} hero /></div></div>;
+}

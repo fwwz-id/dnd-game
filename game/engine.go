@@ -119,12 +119,13 @@ func (c *Combat) group(target *Foe, n int) []*Foe {
 
 // Entry is one line of the story log. T is event, roll, say, narration or error.
 type Entry struct {
-	ID    int    `json:"id"`
-	T     string `json:"t"`
-	Text  string `json:"text"`
-	Who   string `json:"who,omitzero"`
-	Tone  string `json:"tone,omitzero"`
-	Fresh bool   `json:"fresh,omitzero"` // the narrator has not told it yet
+	ID    int      `json:"id"`
+	T     string   `json:"t"`
+	Text  string   `json:"text"`
+	Who   string   `json:"who,omitzero"`
+	Tone  string   `json:"tone,omitzero"`
+	Fresh bool     `json:"fresh,omitzero"` // the narrator has not told it yet
+	For   []string `json:"for,omitempty"`  // the players who were there; empty means everyone
 	*Roll
 }
 
@@ -155,41 +156,28 @@ type Waiting struct {
 
 const Indonesian = "Bahasa Indonesia"
 
+// Game is the world that everyone shares, wherever they are.
 type Game struct {
 	Code      string     `json:"code"`
 	Title     string     `json:"title"`
 	Adventure *Adventure `json:"adventure"`
 	Lang      string     `json:"lang"`
-	Seats     []*Seat    `json:"seats"`
-	Place     string     `json:"place"`
-	Seen      []string   `json:"seen"`
+	Parties   []*Party   `json:"parties"`
 	Cleared   []string   `json:"cleared"`
 	Done      []string   `json:"done"`
 	Notes     []string   `json:"notes"`
 	Log       []*Entry   `json:"log"`
 	Seq       int        `json:"seq"`
-	Combat    *Combat    `json:"combat"`
-	Next      string     `json:"next"` // the seat to act outside fights, see Acting
-	Roll      *Waiting   `json:"roll"`
 	Status    string     `json:"status"` // playing, won or lost
 	Epilogue  string     `json:"epilogue"`
-	Options   []string   `json:"options"`
-	Stuck     bool       `json:"stuck"` // the last narration failed
-	Busy      bool       `json:"busy"`
-	Rests     struct {
-		Short int `json:"short"`
-		Long  int `json:"long"`
-	} `json:"rests"`
-	Updated int64 `json:"updated"` // milliseconds
-
-	// Wait holds a roll until its player taps, and reports false when they did not in time.
-	Wait   func() bool `json:"-"`
-	roller *Seat       // who may tap during this action
+	Updated   int64      `json:"updated"` // milliseconds
 }
 
 func NewGame(code string, a *Adventure, lang string, seat *Seat) *Game {
 	start := a.Places[0].ID
-	return &Game{Code: code, Title: a.Title, Adventure: a, Lang: lang, Seats: []*Seat{seat}, Place: start, Seen: []string{start}, Status: "playing", Updated: time.Now().UnixMilli()}
+	g := &Game{Code: code, Title: a.Title, Adventure: a, Lang: lang, Status: "playing", Updated: time.Now().UnixMilli()}
+	g.Parties = []*Party{{Game: g, Seats: []*Seat{seat}, Place: start, Seen: []string{start}, At: morning}}
+	return g
 }
 
 func NewSeat(h *Hero, id, player string) *Seat {
@@ -261,7 +249,7 @@ func (s *Seat) maxHP() int {
 	return n
 }
 
-func (g *Game) Seat(id string) (*Seat, error) {
+func (g *Party) Seat(id string) (*Seat, error) {
 	for _, s := range g.Seats {
 		if s.ID == id {
 			return s, nil
@@ -271,9 +259,8 @@ func (g *Game) Seat(id string) (*Seat, error) {
 }
 
 func (g *Game) place(id string) *Place { return g.Adventure.place(id) }
-func (g *Game) here() *Place           { return g.place(g.Place) }
 
-func (g *Game) standing() (up []*Seat) {
+func (g *Party) standing() (up []*Seat) {
 	for _, s := range g.Seats {
 		if s.HP > 0 && !s.Dead {
 			up = append(up, s)
@@ -283,7 +270,7 @@ func (g *Game) standing() (up []*Seat) {
 }
 
 // Acting is the hero whose turn it is. Outside fights it is nil when there is nobody to take turns with.
-func (g *Game) Acting() *Seat {
+func (g *Party) Acting() *Seat {
 	id, among := g.Next, g.Seats
 	if c := g.Combat; c != nil {
 		if c.Turn == nil {
@@ -297,13 +284,13 @@ func (g *Game) Acting() *Seat {
 	return among[max(0, slices.IndexFunc(among, func(s *Seat) bool { return s.ID == id }))]
 }
 
-func (g *Game) isTurn(s *Seat) bool {
+func (g *Party) isTurn(s *Seat) bool {
 	now := g.Acting()
 	return now == s || now == nil && g.Combat == nil
 }
 
 // pass gives the turn to the next hero, outside fights.
-func (g *Game) pass() {
+func (g *Party) pass() {
 	if now := g.Acting(); now != nil && g.Combat == nil {
 		up := g.standing()
 		g.Next = up[(slices.Index(up, now)+1)%len(up)].ID
@@ -330,7 +317,12 @@ func (g *Game) tr(en, id string, a ...any) string {
 	return fmt.Sprintf(en, a...)
 }
 
-func (g *Game) event(tone, en, id string, a ...any) {
+func (g *Party) event(tone, en, id string, a ...any) {
+	g.log(Entry{T: "event", Tone: tone, Fresh: true, Text: g.tr(en, id, a...)})
+}
+
+// announce is an event that every party hears of.
+func (g *Game) announce(tone, en, id string, a ...any) {
 	g.log(Entry{T: "event", Tone: tone, Fresh: true, Text: g.tr(en, id, a...)})
 }
 
@@ -395,7 +387,7 @@ func (s *Seat) roll(bonus int, plus, minus bool) *Roll {
 }
 
 // roll is a d20 that players see. In their own action, a player who likes to roll by hand taps first.
-func (g *Game) roll(s *Seat, w Waiting, plus, minus bool) *Roll {
+func (g *Party) roll(s *Seat, w Waiting, plus, minus bool) *Roll {
 	if s.Manual && g.roller == s && g.Wait != nil {
 		w.ID = s.ID
 		plus = plus || s.Armed
@@ -429,7 +421,7 @@ func result(ok bool) string {
 	return "failure"
 }
 
-func (g *Game) check(s *Seat, skill string, dc int, why, mode string) (bool, error) {
+func (g *Party) check(s *Seat, skill string, dc int, why, mode string) (bool, error) {
 	sh, ability, label, bonus := s.Sheet(), skill, "", 0
 	if sk, ok := rules.Skills[skill]; ok {
 		label, ability, bonus = sk[0], sk[1], sh.Skills[skill]
@@ -451,7 +443,7 @@ func (g *Game) check(s *Seat, skill string, dc int, why, mode string) (bool, err
 	return r.OK, nil
 }
 
-func (g *Game) heroSave(s *Seat, ability string, dc int, why string, quiet bool) bool {
+func (g *Party) heroSave(s *Seat, ability string, dc int, why string, quiet bool) bool {
 	mental := ability == "int" || ability == "wis" || ability == "cha"
 	plus := (rules.Species[s.Hero.Species].MentalSaves && mental) || (ability == "dex" && (s.Effects.has("dodge") || (s.Hero.Cls == "barbarian" && s.Hero.Level >= 2))) || (ability == "str" && s.Effects.has("rage"))
 	minus, w := ability == "dex" && s.Effects.has("restrained"), Waiting{Label: rules.Abilities[ability] + " save", Why: why, Bonus: s.Sheet().Saves[ability] + s.blessing(), DC: dc}
@@ -477,7 +469,7 @@ func (f *Foe) save(ability string, dc int) bool {
 
 /* ---------- hit points ---------- */
 
-func (g *Game) hurtHero(s *Seat, amount int, kind, source string) int {
+func (g *Party) hurtHero(s *Seat, amount int, kind, source string) int {
 	if s.Dead || amount <= 0 {
 		return 0
 	}
@@ -533,12 +525,12 @@ func (s *Seat) heal(amount int) int {
 	return s.HP - before
 }
 
-func (g *Game) die(s *Seat) {
+func (g *Party) die(s *Seat) {
 	s.Dead = true
 	g.event("bad", "%s is out of this adventure. The hero survives in your roster.", "%s keluar dari petualangan ini. Pahlawan ini tetap ada di daftarmu.", s.Hero.Name)
 }
 
-func (g *Game) endConc(s *Seat) {
+func (g *Party) endConc(s *Seat) {
 	if s.Conc == "" {
 		return
 	}
@@ -554,7 +546,7 @@ func (g *Game) endConc(s *Seat) {
 	}
 }
 
-func (g *Game) hurtFoe(f *Foe, amount int, kind string) int {
+func (g *Party) hurtFoe(f *Foe, amount int, kind string) int {
 	m := f.monster()
 	switch {
 	case slices.Contains(m.Immune, kind):
@@ -581,7 +573,7 @@ func (g *Game) hurtFoe(f *Foe, amount int, kind string) int {
 
 /* ---------- fights ---------- */
 
-func (g *Game) startFight(groups []Group) error {
+func (g *Party) startFight(groups []Group) error {
 	if g.Combat != nil {
 		return bad("A fight is already going on.")
 	}
@@ -632,7 +624,7 @@ func (g *Game) startFight(groups []Group) error {
 }
 
 // advance plays foes and unconscious heroes until a hero can act or the fight ends.
-func (g *Game) advance() {
+func (g *Party) advance() {
 	for range 400 {
 		if g.over() {
 			return
@@ -674,14 +666,14 @@ func (g *Game) advance() {
 	}
 }
 
-func (g *Game) endTurn() {
+func (g *Party) endTurn() {
 	if g.Combat != nil {
 		g.Combat.Turn = nil
 		g.advance()
 	}
 }
 
-func (g *Game) deathSave(s *Seat) {
+func (g *Party) deathSave(s *Seat) {
 	r := d(20)
 	if r == 20 {
 		s.HP, s.Saves = 1, [2]int{}
@@ -706,7 +698,7 @@ func (g *Game) deathSave(s *Seat) {
 }
 
 // over ends the fight when one side is down.
-func (g *Game) over() bool {
+func (g *Party) over() bool {
 	c := g.Combat
 	if len(c.living()) == 0 {
 		xp := 0
@@ -716,7 +708,7 @@ func (g *Game) over() bool {
 			}
 		}
 		xp /= len(g.Seats)
-		g.Cleared = union(g.Cleared, []string{g.Place})
+		g.Cleared = union(g.Cleared, []string{g.here().ID})
 		g.endFight()
 		g.event("good", "The fight is won. Everyone gains %d XP.", "Pertarungan dimenangkan. Semua mendapat %d XP.", xp)
 		g.giveXP(xp)
@@ -736,18 +728,20 @@ func (g *Game) over() bool {
 }
 
 // setback: everyone is down. Friendly table rule: the party wakes up somewhere safe, poorer.
-func (g *Game) setback() {
+func (g *Party) setback() {
 	lost := 0
 	for _, s := range g.Seats {
 		lost += s.Hero.Gold / 2
 		s.Hero.Gold -= s.Hero.Gold / 2
 		s.restore()
 	}
-	g.Place = g.Adventure.Places[0].ID
-	g.event("bad", "The whole party is down. They wake the next day, patched up, back at %s, %d gold poorer. The danger is still out there.", "Seluruh rombongan tumbang. Esok harinya mereka siuman dan sudah dirawat di %s, tapi kehilangan %d emas. Bahayanya masih ada di luar sana.", g.here().Name, lost)
+	g.Place, g.Camp = g.Adventure.Places[0].ID, nil
+	g.sleep()
+	g.event("bad", "The whole party is down. They wake the next day, patched up, at %s, %d gold poorer. The danger is still out there.", "Seluruh rombongan tumbang. Esok harinya mereka siuman dan sudah dirawat di %s, tapi kehilangan %d emas. Bahayanya masih ada di luar sana.", g.here().Name, lost)
+	g.meet()
 }
 
-func (g *Game) endFight() {
+func (g *Party) endFight() {
 	g.Combat = nil
 	for _, s := range g.Seats {
 		s.Effects.drop("rage", "dodge", "reckless", "bless", "faith", "heroism", "hidden", "sorcery")
@@ -755,7 +749,7 @@ func (g *Game) endFight() {
 	}
 }
 
-func (g *Game) giveXP(xp int) {
+func (g *Party) giveXP(xp int) {
 	for _, s := range g.Seats {
 		before := s.Sheet().HPMax
 		for _, up := range s.Hero.gainXP(xp) {
@@ -770,7 +764,7 @@ func (g *Game) giveXP(xp int) {
 
 /* ---------- monsters ---------- */
 
-func (g *Game) foeTurn(f *Foe) {
+func (g *Party) foeTurn(f *Foe) {
 	m, solo := f.monster(), len(g.Seats) == 1
 	if f.Effects.has(helpless...) {
 		g.event("", "%s cannot act.", "%s tidak bisa bertindak.", f.Name)
@@ -845,12 +839,13 @@ type Action struct {
 	ID     string `json:"id"` // ability
 	Text   string `json:"text"`
 	Place  string `json:"place"`
-	Kind   string `json:"kind"` // of rest
+	Alone  bool   `json:"alone"` // moves without the rest of the party
+	Kind   string `json:"kind"`  // of rest
 	Manual bool   `json:"manual"`
 }
 
 // foe finds the target, or the first foe still standing.
-func (g *Game) foe(id string) (*Foe, error) {
+func (g *Party) foe(id string) (*Foe, error) {
 	if g.Combat != nil {
 		if up := g.Combat.living(); len(up) > 0 {
 			return up[max(0, slices.IndexFunc(up, func(f *Foe) bool { return f.ID == id }))], nil
@@ -860,14 +855,14 @@ func (g *Game) foe(id string) (*Foe, error) {
 }
 
 // ally finds a friend to help, or the hero themselves.
-func (g *Game) ally(id string, self *Seat) *Seat {
+func (g *Party) ally(id string, self *Seat) *Seat {
 	if s, err := g.Seat(id); err == nil && !s.Dead {
 		return s
 	}
 	return self
 }
 
-func (g *Game) strike(s *Seat, f *Foe, a Attack) bool {
+func (g *Party) strike(s *Seat, f *Foe, a Attack) bool {
 	sh, t, m := s.Sheet(), g.Combat.Turn, f.monster()
 	frozen := f.Effects.has(helpless...)
 	r := g.roll(s, Waiting{Label: a.Name, Why: g.tr("against %s", "melawan %s", f.Name), Bonus: a.Hit + s.blessing()},
@@ -1002,7 +997,7 @@ func (s *Seat) paySlot(id string) (int, error) {
 }
 
 // spendSpell is for spells whose effect the narrator decides.
-func (g *Game) spendSpell(s *Seat, id string) error {
+func (g *Party) spendSpell(s *Seat, id string) error {
 	if !s.Sheet().knows(id) {
 		return bad("Your hero does not know that spell.")
 	}
@@ -1016,7 +1011,7 @@ func (g *Game) spendSpell(s *Seat, id string) error {
 var conditionsID = map[string]string{"stunned": "tertegun", "restrained": "terjerat", "outlined": "berpendar", "asleep": "tertidur", "paralyzed": "lumpuh", "prone": "jatuh", "exposed": "terbuka"}
 
 // cast reports whether the narrator should work out the effect.
-func (g *Game) cast(s *Seat, act Action) (story bool, err error) {
+func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 	sh, id, sp, name := s.Sheet(), act.Spell, rules.Spells[act.Spell], s.Hero.Name
 	if sp.Kind == "story" || (g.Combat == nil && sp.Kind != "heal" && sp.Kind != "ward") {
 		if !g.isTurn(s) {
@@ -1174,7 +1169,7 @@ func (g *Game) cast(s *Seat, act Action) (story bool, err error) {
 	return false, nil
 }
 
-func (g *Game) condition(f *Foe, e Effect) {
+func (g *Party) condition(f *Foe, e Effect) {
 	f.Effects.add(e)
 	g.event("", "%[1]s is %[2]s.", "%[1]s %[3]s.", f.Name, e.ID, conditionsID[e.ID])
 }
@@ -1188,7 +1183,7 @@ type Ability struct {
 	Note string `json:"note"`
 }
 
-func (g *Game) abilities(s *Seat) (out []Ability) {
+func (g *Party) abilities(s *Seat) (out []Ability) {
 	h, fight := s.Hero, g.Combat != nil
 	add := func(id, name, cost string, left int, note string, a ...any) {
 		out = append(out, Ability{id, name, cost, left, fmt.Sprintf(note, a...)})
@@ -1232,7 +1227,7 @@ func breathDice(h *Hero) int {
 	return 1
 }
 
-func (g *Game) useAbility(s *Seat, act Action) error {
+func (g *Party) useAbility(s *Seat, act Action) error {
 	list := g.abilities(s)
 	i := slices.IndexFunc(list, func(a Ability) bool { return a.ID == act.ID })
 	if i < 0 {
@@ -1326,7 +1321,7 @@ func (g *Game) useAbility(s *Seat, act Action) error {
 	return nil
 }
 
-func (g *Game) drinkPotion(s *Seat, target string) error {
+func (g *Party) drinkPotion(s *Seat, target string) error {
 	if s.Hero.Potions <= 0 {
 		return bad("No healing potions left.")
 	}
@@ -1349,7 +1344,7 @@ func (g *Game) drinkPotion(s *Seat, target string) error {
 
 // heroAct plays a button press. ended means the turn passed and there is
 // something to narrate; story means the narrator decides what a spell does.
-func (g *Game) heroAct(s *Seat, act Action) (ended, story bool, err error) {
+func (g *Party) heroAct(s *Seat, act Action) (ended, story bool, err error) {
 	if act.Type == "inspiration" {
 		if !s.Inspiration {
 			return false, false, bad("No Heroic Inspiration right now.")
@@ -1416,7 +1411,7 @@ func (g *Game) heroAct(s *Seat, act Action) (ended, story bool, err error) {
 	return false, false, nil
 }
 
-func (g *Game) attack(s *Seat, act Action) error {
+func (g *Party) attack(s *Seat, act Action) error {
 	t, sh := g.Combat.Turn, s.Sheet()
 	a := sh.Attacks[max(0, slices.IndexFunc(sh.Attacks, func(a Attack) bool { return a.ID == act.Weapon }))]
 	f, err := g.foe(act.Target)
@@ -1449,7 +1444,7 @@ func (g *Game) attack(s *Seat, act Action) error {
 }
 
 // moreToDo reports whether the hero still has something useful to press this turn.
-func (g *Game) moreToDo(s *Seat) bool {
+func (g *Party) moreToDo(s *Seat) bool {
 	t, sh := g.Combat.Turn, s.Sheet()
 	if t.Action > 0 || t.Attacks > 0 {
 		return true
@@ -1474,22 +1469,20 @@ func (g *Game) moreToDo(s *Seat) bool {
 
 /* ---------- between fights ---------- */
 
-func (g *Game) rest(long bool) error {
+func (g *Party) rest(long bool) error {
 	if g.Combat != nil {
 		return bad("No resting in the middle of a fight.")
 	}
+	if g.behind() != nil {
+		return errAhead
+	}
 	if long {
-		if g.Rests.Long >= 2 {
+		if tired := g.Walked >= dayWalk; !tired && g.Rests.Long >= 2 {
 			return bad("There is no time for another long rest in this adventure.")
+		} else if !tired {
+			g.Rests.Long++
 		}
-		g.Rests.Long++
-		g.Rests.Short = 0
-		for _, s := range g.Seats {
-			if !s.Dead {
-				s.restore()
-				s.Inspiration = s.Inspiration || rules.Species[s.Hero.Species].Inspiration
-			}
-		}
+		g.sleep()
 		g.event("good", "The party takes a long rest. Everything is restored.", "Rombongan beristirahat semalaman. Semuanya pulih.")
 		return nil
 	}
@@ -1497,6 +1490,7 @@ func (g *Game) rest(long bool) error {
 		return bad("The party has rested enough. Press on, or take a long rest.")
 	}
 	g.Rests.Short++
+	g.At += 60
 	for _, s := range g.Seats {
 		if s.Dead {
 			continue
@@ -1531,31 +1525,18 @@ func (g *Game) rest(long bool) error {
 	return nil
 }
 
-func (g *Game) reachable() []string {
+func (g *Party) reachable() []string {
 	if g.Combat != nil {
 		return nil
 	}
 	return g.here().Links
 }
 
-// travel moves the party and reports whether the place is new to them.
-func (g *Game) travel(id string) (first bool, err error) {
-	if g.Combat != nil {
-		return false, bad("You cannot leave in the middle of a fight.")
-	}
-	if !slices.Contains(g.reachable(), id) {
-		return false, bad("You cannot get there directly from here. Reachable: %s", strings.Join(g.reachable(), ", "))
-	}
-	first = !slices.Contains(g.Seen, id)
-	g.Place, g.Seen = id, union(g.Seen, []string{id})
-	g.event("move", "The party travels to %s.", "Rombongan pergi ke %s.", g.here().Name)
-	return first, nil
-}
-
 // prepared is the encounter written for this place, scaled to the party.
-func (g *Game) prepared() (foes []Group) {
+func (g *Party) prepared() (foes []Group) {
 	p, top := g.here(), 0
-	if slices.Contains(g.Cleared, p.ID) {
+	// Whoever arrives while friends are fighting here joins their fight instead of starting it again.
+	if slices.Contains(g.Cleared, p.ID) || slices.ContainsFunc(g.Parties, func(o *Party) bool { return o != g && o.spot() == g.spot() && o.Combat != nil }) {
 		return nil
 	}
 	for _, s := range g.Seats {
@@ -1571,7 +1552,7 @@ func (g *Game) prepared() (foes []Group) {
 }
 
 // claim hands out the treasure of this place, once.
-func (g *Game) claim() bool {
+func (g *Party) claim() bool {
 	p, n := g.here(), len(g.Seats)
 	if !g.treasure() {
 		return false
@@ -1587,47 +1568,55 @@ func (g *Game) claim() bool {
 	if p.Loot.Item != "" {
 		g.Seats[0].Hero.Items = append(g.Seats[0].Hero.Items, p.Loot.Item)
 	}
-	g.event("good", "Found: %s.", "Ditemukan: %s.", p.Loot.list(g))
+	g.event("good", "Found: %s.", "Ditemukan: %s.", p.Loot.list(g.Game))
 	return true
 }
 
-func (g *Game) treasure() bool {
+func (g *Party) treasure() bool {
 	p := g.here()
 	return p.Loot != Loot{} && !slices.Contains(g.Done, "loot:"+p.ID)
 }
 
-func (g *Game) finish(victory bool, epilogue string) {
+func (g *Party) finish(victory bool, epilogue string) {
 	if g.Status != "playing" {
 		return
 	}
-	if g.Combat != nil {
-		g.endFight()
+	for _, p := range g.Parties {
+		if p.Combat != nil {
+			p.endFight()
+		}
 	}
 	g.Epilogue = cut(epilogue, 400)
 	if !victory {
 		g.Status = "lost"
-		g.event("bad", "The adventure ends here. Your heroes live to try another.", "Petualangan berakhir di sini. Pahlawan kalian selamat untuk mencoba yang lain.")
+		g.announce("bad", "The adventure ends here. Your heroes live to try another.", "Petualangan berakhir di sini. Pahlawan kalian selamat untuk mencoba yang lain.")
 		return
 	}
 	g.Status = "won"
 	r := g.Adventure.Reward
-	for _, s := range g.Seats {
-		s.Hero.Gold += r.Gold
-		s.Hero.Victories++
+	g.announce("good", "Adventure complete! Everyone earns %d XP and %d gold.", "Petualangan selesai! Semua mendapat %d XP dan %d emas.", r.XP, r.Gold)
+	for _, p := range g.Parties {
+		for _, s := range p.Seats {
+			s.Hero.Gold += r.Gold
+			s.Hero.Victories++
+		}
+		p.giveXP(r.XP)
 	}
-	g.event("good", "Adventure complete! Everyone earns %d XP and %d gold.", "Petualangan selesai! Semua mendapat %d XP dan %d emas.", r.XP, r.Gold)
-	g.giveXP(r.XP)
 }
 
 // Leave takes a player out of the party. The caller keeps the last one from leaving.
-func (g *Game) Leave(s *Seat) {
+func (g *Party) Leave(s *Seat) {
 	acting := g.isTurn(s)
 	if acting {
 		g.pass()
 	}
 	g.endConc(s)
 	g.Seats = slices.DeleteFunc(g.Seats, func(x *Seat) bool { return x == s })
-	g.event("", "%s leaves the party.", "%s meninggalkan rombongan.", s.Hero.Name)
+	g.announce("", "%s leaves the party.", "%s meninggalkan rombongan.", s.Hero.Name)
+	if len(g.Seats) == 0 {
+		g.Parties = slices.DeleteFunc(g.Parties, func(p *Party) bool { return p == g })
+		return
+	}
 	if c := g.Combat; c != nil {
 		i := slices.IndexFunc(c.Order, func(o Order) bool { return o.ID == s.ID })
 		if i >= 0 {
@@ -1641,5 +1630,3 @@ func (g *Game) Leave(s *Seat) {
 		}
 	}
 }
-
-func (g *Game) PlaceName() string { return g.here().Name }

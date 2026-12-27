@@ -53,20 +53,20 @@ func hero(t *testing.T, species, cls, background string, xp int) *Hero {
 	return h
 }
 
-func newGame(lang string, adventure int, heroes ...*Hero) *Game {
-	g := NewGame("X", Adventures[adventure], lang, NewSeat(heroes[0], "p0", "P"))
+func newGame(lang string, adventure int, heroes ...*Hero) *Party {
+	g := NewGame("X", Adventures[adventure], lang, NewSeat(heroes[0], "p0", "P")).Parties[0]
 	for i, h := range heroes[1:] {
 		g.Seats = append(g.Seats, NewSeat(h, string(rune('q'+i)), "P"))
 	}
 	return g
 }
 
-func play(g *Game, s *Seat, act Action, narrate Narrate) error {
+func play(g *Party, s *Seat, act Action, narrate Narrate) error {
 	return g.Run(context.Background(), s, act, narrate, func() {}, func(string) {})
 }
 
 // press picks a button like a player would: heal when low, try everything now and then, else attack.
-func press(g *Game, s *Seat) Action {
+func press(g *Party, s *Seat) Action {
 	sh, t := s.Sheet(), g.Combat.Turn
 	if s.HP < sh.HPMax/2 && s.Hero.Potions > 0 && t.Bonus > 0 {
 		return Action{Type: "potion"}
@@ -93,7 +93,7 @@ func press(g *Game, s *Seat) Action {
 	return Action{Type: "end"}
 }
 
-func sane(t *testing.T, g *Game) {
+func sane(t *testing.T, g *Party) {
 	t.Helper()
 	for _, s := range g.Seats {
 		if s.HP < 0 || s.HP > s.Sheet().HPMax+5 || s.Hero.Gold < 0 || s.Hero.Potions < 0 {
@@ -113,7 +113,10 @@ func sane(t *testing.T, g *Game) {
 }
 
 // step is the way from the party's place toward another.
-func step(g *Game, to string) string {
+func step(g *Party, to string) string {
+	if g.Camp != nil {
+		return g.Camp.To
+	}
 	from, queue := map[string]string{to: to}, []string{to}
 	for from[g.Place] == "" {
 		for _, l := range g.place(queue[0]).Links {
@@ -154,6 +157,8 @@ func TestButtonMashingFinishesNearlyEveryAdventure(t *testing.T) {
 							}
 						}
 						switch {
+						case g.Walked >= dayWalk:
+							act = Action{Type: "rest", Kind: "long"}
 						case g.Rests.Long < 2 && slices.ContainsFunc(g.Seats, func(x *Seat) bool { return x.HP < x.Sheet().HPMax*7/10 }):
 							act = Action{Type: "rest", Kind: "long"}
 						case g.prepared() != nil && slices.Contains(g.Done, key):
@@ -263,7 +268,7 @@ func TestNarratedTurn(t *testing.T) {
 		tell("The door op", false)
 		return errors.New("secret detail")
 	}
-	if err := play(g, s, Action{Type: "say", Text: "hello there"}, down); err == nil || !g.Stuck || strings.Contains(string(g.View()), "secret detail") {
+	if err := play(g, s, Action{Type: "say", Text: "hello there"}, down); err == nil || !g.Stuck || strings.Contains(string(g.View("p0")), "secret detail") {
 		t.Errorf("a failed narration: %v, stuck %v", err, g.Stuck)
 	}
 	if e := g.Log[len(g.Log)-2]; e.Text != "The door op" {
@@ -339,11 +344,11 @@ func TestTurnsOutsideFights(t *testing.T) {
 	if g.Acting() != a {
 		t.Error("leaving should pass the turn on")
 	}
-	if !strings.Contains(string(g.View()), `"turn":{"id":"p0","action":1,`) {
+	if !strings.Contains(string(g.View("p0")), `"turn":{"id":"p0","action":1,`) {
 		t.Error("players cannot see whose turn it is")
 	}
 	g.Leave(b)
-	if g.Acting() != nil || !strings.Contains(string(g.View()), `"turn":null`) {
+	if g.Acting() != nil || !strings.Contains(string(g.View("p0")), `"turn":null`) {
 		t.Error("a hero alone has no turns to wait for")
 	}
 	try(a, Action{Type: "end"}, true, nil)
@@ -357,7 +362,7 @@ func TestRollingByHand(t *testing.T) {
 	var asked []Waiting
 	there := true
 	g.Wait = func() bool {
-		if g.Combat == nil && !strings.Contains(string(g.View()), `"turn":{"id":"`+g.Roll.ID) {
+		if g.Combat == nil && !strings.Contains(string(g.View("p0")), `"turn":{"id":"`+g.Roll.ID) {
 			t.Error("the hero who rolls should be shown as acting")
 		}
 		asked = append(asked, *g.Roll)
@@ -403,7 +408,7 @@ func TestLeaveInAFight(t *testing.T) {
 func TestViewKeepsSecrets(t *testing.T) {
 	g := newGame("English", 1, hero(t, "elf", "fighter", "sage", 0))
 	g.Notes = []string{"the butler did it"}
-	view := string(g.View())
+	view := string(g.View("p0"))
 	if !strings.Contains(view, `"scene":"gate"`) || !strings.Contains(view, `"name":"","scene":""`) {
 		t.Error("a scene should show with the name of its place")
 	}
@@ -413,8 +418,8 @@ func TestViewKeepsSecrets(t *testing.T) {
 		}
 	}
 	var back Game
-	saved, _ := json.Marshal(g)
-	if err := json.Unmarshal(saved, &back); err != nil || back.Notes[0] != "the butler did it" || back.Adventure.Finale != "deep" {
+	saved, _ := json.Marshal(g.Game)
+	if err := cmp.Or(json.Unmarshal(saved, &back), back.Loaded(saved)); err != nil || back.Notes[0] != "the butler did it" || back.Adventure.Finale != "deep" {
 		t.Errorf("a saved game does not load: %v", err)
 	}
 }

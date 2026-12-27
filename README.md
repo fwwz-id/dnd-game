@@ -53,6 +53,7 @@ Without a narrator the game runs with a simple practice narrator that only knows
 | `game/rules.json` | Races, classes, spells and monsters. The screens are built with the same file |
 | `game/rules.go` | Making heroes, character maths, level-ups |
 | `game/engine.go` | Dice, turns, combat, rest. No AI |
+| `game/party.go` | Splitting up, clocks, walking, camps and meeting again. No AI |
 | `game/narrator.go`, `narrator.txt` | The narrator's instructions, and the tools it may use to change the game |
 | `game/adventures.json`, `adventures.go` | The four written adventures, and checks for AI-written ones |
 | `server.go` | Accounts and the web API |

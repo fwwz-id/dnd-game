@@ -361,7 +361,7 @@ func TestGamesSurviveARestart(t *testing.T) {
 	code := ana.start(hero)
 	ana.watch(code, settled)
 	r, _ := a.room(code)
-	r.game.Seats[0].Hero.Gold = 77
+	r.game.Everyone()[0].Hero.Gold = 77
 	ana.want(200, "POST", "games/"+code+"/act", `{"type":"say","text":"I count my coins"}`)
 
 	again := newApp(a.store, a.ai, "mellon", 1)
@@ -431,4 +431,57 @@ func TestNewCode(t *testing.T) {
 			t.Fatal(c)
 		}
 	}
+}
+
+func TestTwoPartiesPlayAtTheSameTime(t *testing.T) {
+	server, _, ai := setup(t)
+	ana, budi := newPlayer(t, server).join("Ana"), newPlayer(t, server).join("Budi")
+	code := ana.start(ana.hero("Mira"))
+	ana.watch(code, settled)
+	budi.want(200, "POST", "games/"+code+"/join", `{"heroId":"`+budi.hero("Sari")+`"}`)
+	ana.watch(code, func(g gameView) bool { return settled(g) && len(g.Seats) == 2 })
+	act := "games/" + code + "/act"
+
+	gate := make(chan struct{})
+	setGate := func(c chan struct{}) {
+		ai.mu.Lock()
+		defer ai.mu.Unlock()
+		ai.gate = c
+	}
+	setGate(gate)
+	ai.say(text("Mira walks alone.\nOPTIONS: a | b"), text("Sari waits at the inn.\nOPTIONS: c | d"))
+	moved := make(chan reply)
+	asked := len(ai.asked)
+	go func() { moved <- ana.send("POST", act, `{"type":"move","place":"road","alone":true}`) }()
+	ana.watch(code, func(g gameView) bool { return g.Busy && len(g.Seats) == 1 })
+	for { // until Ana's narrator has the question
+		ai.mu.Lock()
+		n := len(ai.asked)
+		ai.mu.Unlock()
+		if n > asked {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	setGate(nil)
+	budi.want(200, "POST", act, `{"type":"say","text":"I order soup"}`)
+	if g := budi.watch(code, settled); len(g.Seats) != 1 || g.Log[len(g.Log)-1].Text != "Sari waits at the inn." {
+		t.Errorf("%+v", g)
+	}
+	close(gate)
+	if r := <-moved; r.status != 200 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	g := ana.watch(code, settled)
+	if last := g.Log[len(g.Log)-1].Text; last != "Mira walks alone." {
+		t.Errorf("Ana reads %q", last)
+	}
+	for _, e := range g.Log {
+		if strings.Contains(e.Text, "soup") {
+			t.Error("Ana reads Budi's story")
+		}
+	}
+	budi.want(200, "POST", act, `{"type":"move","place":"road"}`)
+	ana.watch(code, func(g gameView) bool { return settled(g) && len(g.Seats) == 2 })
+	budi.want(200, "POST", "games/"+code+"/leave", "")
 }

@@ -14,7 +14,14 @@ export type Entry = { id: number } & (
   | { t: 'say'; who: string; text: string }
   | { t: 'roll'; who: string; label: string; why?: string; rolls: number[]; pick: number; bonus: number; total: number; dc: number; ok: boolean; adv: number; crit?: boolean; attack?: boolean; dmg?: number }
   | { t: 'event' | 'error'; text: string; tone?: string });
+/** Heroes who are together. Times are minutes since the first midnight of the story. */
+export type Group = { heroes: ({ id: string; player: string } & Pick<Hero, 'name' | 'species' | 'cls' | 'look'>)[]; place: string; at: number; busy: boolean; fighting: boolean; /** Minutes on foot from the player. */ away: number; /** Too far back in time: the player waits for them before travelling or resting. */ behind: boolean };
+/** A trip the player's group could make now. */
+export type Road = { to: string; km: number; minutes: number; arrive: number; /** It takes a night on the way. */ camp: boolean };
+/** What one player may see: their own group in full, and only the whereabouts of the others. */
 export type Game = {
+  /** The player's own group first. */
+  groups: Group[]; roads: Road[] | null; at: number; /** Minutes walked since the last sleep. */ walked: number;
   code: string; title: string; status: 'playing' | 'won' | 'lost'; busy: boolean; stuck?: boolean; epilogue?: string; options?: string[]; rests?: { short: number; long: number };
   seats: Seat[]; place: string; seen: string[]; cleared: string[]; log: Entry[]; combat: { foes: Foe[]; turn: Turn | null } | null;
   /** Whose turn it is outside a fight. Null when anyone may act. */

@@ -12,6 +12,7 @@
     "ending": "The party wins when Osric is safe and the goblins are dealt with, by force, by a deal, or by beating Hobb in the quarry.",
     "reward": {"xp":250,"gold":30},
     "finale": "cellar",
+    "roads": [{"a":"inn","b":"road","km":7}, {"a":"road","b":"quarry","km":14}, {"a":"road","b":"mill","km":10}, {"a":"mill","b":"loft","km":0}, {"a":"mill","b":"cellar","km":0}],
     "places": [
       {"id":"inn","scene":"tavern","name":"The Crooked Spoon","x":14,"y":76,"links":["road"],"desc":"A warm inn with a low ceiling and a nervous crowd. Marta knows everyone in the valley.","check":{"skill":"persuasion","dc":10,"win":"Marta admits she saw a huge hairy shape by the Old Quarry, much bigger than a goblin.","lose":"Marta goes back to wiping the same mug. She is hiding something."}},
       {"id":"road","scene":"road","name":"Hollow Road","x":33,"y":56,"links":["inn","mill","quarry"],"desc":"A sunken lane between old hedges. A flour cart lies on its side, and small footprints circle it.","foes":[{"monster":"goblin-minion","count":1,"perHero":1}],"check":{"skill":"survival","dc":11,"win":"The footprints are in pairs, dragging sacks toward the mill. One much larger set leads to the quarry.","lose":"The rain has turned the tracks to soup."}},
@@ -34,6 +35,7 @@
     "ending": "The party wins when Vesh’s ritual ends and the ring is returned to Ser Aldous.",
     "reward": {"xp":300,"gold":40},
     "finale": "deep",
+    "roads": [{"a":"gate","b":"shed","km":0}, {"a":"gate","b":"graves","km":0}, {"a":"graves","b":"chapel","km":2}, {"a":"graves","b":"stairs","km":0}, {"a":"stairs","b":"deep","km":0}],
     "places": [
       {"id":"gate","scene":"gate","name":"Churchyard Gate","x":14,"y":78,"links":["graves","shed"],"desc":"Iron railings, leaning yews and fog up to the waist. Out in the dark, a single light drifts from stone to stone.","check":{"skill":"religion","dc":11,"win":"These dead rose without malice. Something that belongs to one of them was taken.","lose":"You recall a prayer for the dead, but not a useful one."}},
       {"id":"shed","scene":"shed","name":"Gravedigger’s Shed","x":16,"y":36,"links":["gate"],"desc":"Spades, rope and a boy trying very hard to look like a pile of sacks. This is Pim, the apprentice.","check":{"skill":"insight","dc":12,"win":"Pim bursts into tears. He took a ring from the knight’s grave and sold it to a man named Vesh, who lives in the crypt now.","lose":"“I didn’t do nothing,” says Pim, which is how you know he did."},"loot":{"item":"Pim’s crypt key"}},
@@ -56,6 +58,7 @@
     "ending": "The party wins when the bell stops and the townsfolk are led out, whether Thessaly is beaten, persuaded or given another way to honour her god.",
     "reward": {"xp":450,"gold":60},
     "finale": "temple",
+    "roads": [{"a":"harbour","b":"cave","km":6}, {"a":"harbour","b":"reef","km":4}, {"a":"reef","b":"wreck","km":5}, {"a":"cave","b":"tunnel","km":1}, {"a":"tunnel","b":"temple","km":3}, {"a":"wreck","b":"temple","km":2}],
     "places": [
       {"id":"harbour","scene":"harbour","name":"Saltmere Harbour","x":14,"y":40,"links":["cave","reef"],"desc":"Ropes creak and gulls complain. Wax plugs are selling for a silver a pair, and everyone is wearing them.","check":{"skill":"persuasion","dc":12,"win":"An old sailor tells you the smuggler Dace came home dry from the reef on the night of the storm.","lose":"Nobody can hear you through the wax."}},
       {"id":"cave","scene":"cave","name":"Smuggler’s Cave","x":30,"y":76,"links":["harbour","tunnel"],"desc":"Crates with other people’s names on them. A woman with a hook for a hand levels a crossbow. This is Dace.","foes":[{"monster":"bandit","count":2,"perHero":1}],"check":{"skill":"persuasion","dc":13,"win":"Dace grins. “A pardon, in writing. Then I show you the dry way in.”","lose":"“I smell harbourmaster on you.”","solves":true},"loot":{"gold":20}},
@@ -78,6 +81,7 @@
     "ending": "The party wins when the dragon is beaten, repaid or befriended and the snow stops.",
     "reward": {"xp":900,"gold":120},
     "finale": "lair",
+    "roads": [{"a":"kell","b":"tower","km":12}, {"a":"kell","b":"pass","km":16}, {"a":"tower","b":"pass","km":11}, {"a":"pass","b":"shrine","km":9}, {"a":"pass","b":"bridge","km":14}, {"a":"shrine","b":"bridge","km":10}, {"a":"bridge","b":"lair","km":12}],
     "places": [
       {"id":"kell","scene":"village","name":"High Kell","x":14,"y":74,"links":["pass","tower"],"desc":"A mountain town with a suspiciously splendid new town hall. Snow is settling on the pumpkins.","check":{"skill":"insight","dc":13,"win":"Brandt sweats when you mention gold. The hall’s golden roof tiles have claw marks.","lose":"The mayor offers you a very nice cheese."}},
       {"id":"tower","scene":"tower","name":"Rusk’s Watchtower","x":34,"y":34,"links":["kell","pass"],"desc":"A squat tower with fresh locks and bored guards. Whatever they are guarding is heavy: the cart ruts are a foot deep.","foes":[{"monster":"bandit","count":0,"perHero":1},{"monster":"bandit-captain","name":"Captain Rusk","count":1}],"check":{"skill":"deception","dc":14,"win":"“Shift change already?” The guards wander off to supper.","lose":"“Nobody told us about any inspection.”","solves":true},"loot":{"gold":50,"item":"Chest of dragon gold"}},
