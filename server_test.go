@@ -349,6 +349,15 @@ func TestNarratorService(t *testing.T) {
 		t.Error("the narrator does not hear about its mistakes")
 	}
 
+	// Text before a roll stays, however long the text after it is.
+	long := strings.Repeat("The gate opens. ", 20)
+	n := len(ana.watch(code, settled).Log)
+	ai.say(text("You lean on the gate.")+"\n"+toolCall("ability_check", `{"hero":"Mira","skill":"athletics","dc":10,"why":"push"}`), text(long)+"\n"+text("\n\nOPTIONS: a | b")+"\n"+toolCall("remember", `{"fact":"The gate is open."}`))
+	ana.want(200, "POST", "games/"+code+"/act", `{"type":"say","text":"I push the gate"}`)
+	if l := ana.watch(code, settled).Log[n:]; len(l) != 4 || l[1].Text != "You lean on the gate." || l[2].T != "roll" || l[3].Text != strings.TrimSpace(long) {
+		t.Errorf("%+v", l)
+	}
+
 	place := func(id, link string) string {
 		return `{"id":"` + id + `","name":"` + id + `","x":10,"y":20,"links":["` + link + `"],"desc":"d","foes":[]}`
 	}
