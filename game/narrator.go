@@ -747,6 +747,9 @@ func (g *Game) View() []byte {
 	}{Game: g, Adventure: adventureView{Theme: g.Adventure.Theme, Goal: g.Adventure.Goal}}
 	if s := g.Acting(); s != nil && g.Combat == nil {
 		v.Turn = &Turn{ID: s.ID, Action: 1}
+		if g.Roll != nil {
+			v.Turn.ID = g.Roll.ID // the turn has moved on for the narrator, but not for players while the die is out
+		}
 	}
 	for _, p := range g.Adventure.Places {
 		pv := placeView{ID: p.ID, X: p.X, Y: p.Y, Links: p.Links}

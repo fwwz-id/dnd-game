@@ -356,7 +356,14 @@ func TestRollingByHand(t *testing.T) {
 	play(g, b, Action{Type: "dice", Manual: true}, nil)
 	var asked []Waiting
 	there := true
-	g.Wait = func() bool { asked = append(asked, *g.Roll); return there }
+	g.Wait = func() bool {
+		if g.Combat == nil && !strings.Contains(string(g.View()), `"turn":{"id":"`+g.Roll.ID) {
+			t.Error("the hero who rolls should be shown as acting")
+		}
+		asked = append(asked, *g.Roll)
+		return there
+	}
+	g.Next = b.ID
 	g.roller, a.Armed, a.Inspiration = a, true, true
 	g.check(a, "athletics", 12, "to climb", "")
 	g.check(b, "athletics", 12, "to climb", "") // not Budi's action, so it does not wait for him
