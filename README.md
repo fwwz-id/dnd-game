@@ -40,6 +40,7 @@ To use Claude instead, leave the NARRATOR lines out and set `ANTHROPIC_API_KEY`.
 | `public/dm.js` | The narrator's instructions, and the tools it may use to change the game |
 | `public/adventures.js` | The four written adventures, and the format for AI-written ones |
 | `public/app.js`, `art.js`, `style.css` | The screens and drawings |
+| `public/text.js` | Every translation and explanation. Write screens in English with `` t`...` ``, then add the Indonesian here; a test lists what is missing |
 | `public/backends.js` | Talks to the server, or runs solo inside a Claude artifact |
 | `server/` | Accounts, saved data, live games, and the AI services |
 
