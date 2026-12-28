@@ -4,7 +4,7 @@ import type { Browser, Locator, Page } from 'playwright';
 import type { Game } from '../web/src/api.ts';
 import { t } from '../web/src/text.ts';
 
-declare global { interface Window { game?: Game; changes: number } }
+declare global { interface Window { game?: Game; changes: number; stream: EventSource } }
 
 export class Player {
   /** The game as this player's screen last received it, and how often it changed. */
@@ -18,7 +18,7 @@ export class Player {
     await page.addInitScript(() => {
       window.changes = 0;
       window.EventSource = class extends EventSource {
-        constructor(url: string | URL) { super(url); this.addEventListener('game', e => { window.game = JSON.parse(e.data); window.changes++; }); }
+        constructor(url: string | URL) { super(url); window.stream = this; this.addEventListener('game', e => { window.game = JSON.parse(e.data); window.changes++; }); }
       };
     });
     const p = new Player(name, page);
@@ -54,6 +54,29 @@ export class Player {
   async say(text: string) {
     await this.page.locator('.say textarea').fill(text);
     await this.tap(t`Do it`);
+  }
+
+  /** Drags the story with a finger while the narrator keeps talking, down for earlier text. Gives the distance to the newest text after each drag. */
+  async reread(...drags: number[]) {
+    const log = this.page.locator('.tale-log'), touch = await this.page.context().newCDPSession(this.page), gaps: number[] = [];
+    const talking = await this.page.evaluate(() => {
+      let text = 'Once upon a time. '.repeat(60);
+      window.stream.dispatchEvent(new MessageEvent('game', { data: JSON.stringify({ ...window.game, busy: true }) }));
+      return window.setInterval(() => window.stream.dispatchEvent(new MessageEvent('speak', { data: JSON.stringify({ text: text += 'And then? ' }) })), 100);
+    });
+    await this.page.waitForTimeout(200);
+    for (const far of drags) {
+      const box = (await log.boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height / 2;
+      for (let i = 0; i <= 20; i++) await touch.send('Input.dispatchTouchEvent', { type: i ? 'touchMove' : 'touchStart', touchPoints: [{ x, y: y + far * i / 20 }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await this.page.waitForTimeout(300);
+      gaps.push(await log.evaluate(b => b.scrollHeight - b.scrollTop - b.clientHeight));
+    }
+    await this.page.evaluate(id => {
+      clearInterval(id);
+      window.stream.dispatchEvent(new MessageEvent('game', { data: JSON.stringify({ ...window.game, busy: false }) }));
+    }, talking);
+    return gaps;
   }
 
   async travel(place: string, alone = false) {

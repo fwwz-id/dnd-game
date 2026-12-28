@@ -49,6 +49,9 @@ async function adventure(both: Player[], wrong: string[]) {
   await ana.tap(t`Begin the adventure`);
   await ana.page.waitForURL(/#play-/);
   await settle([ana], wait);
+  const [up, down] = await ana.reread(60, -300);
+  assert(up > 40, `The story pulled Ana back down while she was reading: ${up}px from the end.`);
+  assert(down < 2, `The story stopped following after Ana went back to the end: ${down}px from it.`);
   await budi.tap(t`Join with a code`);
   await budi.page.fill('[name=code]', ana.g.code);
   await budi.tap(t`Join the party`);
