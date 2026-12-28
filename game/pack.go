@@ -2,6 +2,7 @@ package game
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -326,6 +327,34 @@ func (g *Party) trade(s *Seat, act Action) error {
 	return nil
 }
 
+// pass moves gold, a healing potion or a thing from one hero to another and returns its name.
+func (h *Hero) pass(to *Hero, act Action) (name string, err error) {
+	switch act.Kind {
+	case "gold":
+		if act.Amount < 1 || act.Amount > h.Gold {
+			return "", bad("You do not have that much gold.")
+		}
+		h.Gold -= act.Amount
+		to.Gold += act.Amount
+		return "", nil
+	case "potion":
+		if h.Potions <= 0 {
+			return "", bad("No healing potions left.")
+		}
+		h.Potions--
+		to.Potions++
+		return "Healing potion", nil
+	}
+	if to.full() {
+		return "", bad("Their pack is full.")
+	}
+	name, id, err := h.remove(act.Item)
+	if err == nil {
+		to.receive(name, id)
+	}
+	return name, err
+}
+
 // give hands something to a friend who is here. In a fight they must stand next to each
 // other; the first time each turn is free, and after that it takes an action.
 func (g *Party) give(s *Seat, act Action) error {
@@ -340,33 +369,12 @@ func (g *Party) give(s *Seat, act Action) error {
 	if g.Combat != nil && g.Combat.Turn.Handed && g.Combat.Turn.Action == 0 {
 		return bad("You have used your action.")
 	}
-	name := act.Item
-	switch act.Kind {
-	case "gold":
-		if act.Amount < 1 || act.Amount > from.Gold {
-			return bad("You do not have that much gold.")
-		}
-		from.Gold -= act.Amount
-		to.Gold += act.Amount
-	case "potion":
-		if from.Potions <= 0 {
-			return bad("No healing potions left.")
-		}
-		from.Potions--
-		to.Potions++
-		name = "Healing potion"
-	default:
-		if to.full() {
-			return bad("Their pack is full.")
-		}
-		if i := from.gear(name, false); g.Combat != nil && from.item(name) < 0 && i >= 0 && from.Gear[i].On {
-			return bad("Take it off first.")
-		}
-		var id string
-		if name, id, err = from.remove(name); err != nil {
-			return err
-		}
-		to.receive(name, id)
+	if i := from.gear(act.Item, false); g.Combat != nil && act.Kind == "" && from.item(act.Item) < 0 && i >= 0 && from.Gear[i].On {
+		return bad("Take it off first.")
+	}
+	name, err := from.pass(to, act)
+	if err != nil {
+		return err
 	}
 	if g.Combat != nil {
 		if t := g.Combat.Turn; t.Handed {
@@ -380,6 +388,53 @@ func (g *Party) give(s *Seat, act Action) error {
 	} else {
 		g.log(Entry{T: "event", Tone: "good", Fresh: true, With: name, Text: g.tr("%s gives %s to %s.", "%s ngasih %s ke %s.", from.Name, name, to.Name)})
 	}
+	return nil
+}
+
+// steal is a hero picking a friend's pocket: Sleight of Hand against the friend's passive
+// Perception. A thief who is caught gets nothing, and the friend stays wary until they sleep.
+func (g *Party) steal(s, x *Seat, act Action) error {
+	if x == s || x.Dead {
+		return bad("That friend is not here with you.")
+	}
+	if err := g.touches(s, x, 1); err != nil {
+		return err
+	}
+	if act.Amount = min(act.Amount, x.Hero.Gold); act.Kind == "" {
+		if i := x.Hero.gear(act.Item, false); x.Hero.item(act.Item) < 0 && i >= 0 && x.Hero.Gear[i].On {
+			return errors.New("They are wearing it, so it cannot be stolen.")
+		}
+	}
+	// Try it on copies first, so that nobody rolls for something that is not there.
+	from, to := *x.Hero, *s.Hero
+	from.Gear, from.Items, to.Gear, to.Items = slices.Clone(from.Gear), slices.Clone(from.Items), slices.Clone(to.Gear), slices.Clone(to.Items)
+	what, err := from.pass(&to, act)
+	if err != nil {
+		return err
+	}
+	loot := what
+	if act.Kind == "gold" {
+		loot = g.tr("%d gold", "%d emas", act.Amount)
+	}
+	if x.HP > 0 && !x.Effects.has(helpless...) { // nobody notices anything while unconscious
+		dc := 10 + x.Sheet().Skills["perception"]
+		if x.Wary {
+			dc += 5
+		}
+		ok, err := g.check(s, "sleight", dc, g.tr("to steal from %s", "buat nyolong dari %s", x.Hero.Name), "")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			x.Wary = true
+			g.log(Entry{T: "event", Tone: "bad", Fresh: true, With: what, Text: g.tr("%s catches %s trying to steal %s.", "%s mergokin %s yang mau nyolong %s.", x.Hero.Name, s.Hero.Name, loot)})
+			return nil
+		}
+	}
+	if _, err := x.Hero.pass(s.Hero, act); err != nil {
+		return err
+	}
+	g.log(Entry{T: "event", Fresh: true, With: what, Text: g.tr("%s steals %s from %s, who does not notice.", "%s nyolong %s dari %s, dan dia nggak sadar.", s.Hero.Name, loot, x.Hero.Name)})
 	return nil
 }
 

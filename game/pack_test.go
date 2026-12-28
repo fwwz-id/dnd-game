@@ -324,3 +324,84 @@ func TestAbilityPoints(t *testing.T) {
 		}
 	}
 }
+
+func TestStealing(t *testing.T) {
+	g := newGame(Indonesian, 0, hero(t, "human", "rogue", "criminal", 0), hero(t, "human", "wizard", "sage", 0))
+	thief, x := g.Seats[0], g.Seats[1]
+	try := func(tool, input string) error {
+		t.Helper()
+		var err error
+		if e := play(g, thief, Action{Type: "say", Text: "psst"}, func(_ context.Context, _, _ string, tools []Tool, tell func(string, bool)) error {
+			run := tools[slices.IndexFunc(tools, func(t Tool) bool { return t.Name == tool })].Run
+			if _, err = run([]byte(input)); err == nil && tool == "steal" {
+				if _, again := run([]byte(input)); again == nil {
+					t.Error("stole twice in one action")
+				}
+			}
+			tell("Fine.\nOPTIONS: a | b", true)
+			return nil
+		}); e != nil {
+			t.Fatal(e)
+		}
+		g.Next = thief.ID
+		return err
+	}
+	last := func() string { return g.Log[len(g.Log)-2].Text } // before the story
+
+	// Someone who is out cold notices nothing.
+	x.HP, x.Hero.Items, x.Hero.Gold, x.Hero.Potions = 0, []string{"Ruby"}, 10, 1
+	thief.Hero.Items, thief.Hero.Gold, thief.Hero.Potions = nil, 0, 0
+	for _, in := range []string{`{"hero":"q","item":"ruby"}`, `{"hero":"q","gold":50}`, `{"hero":"q","item":"Healing potion"}`} {
+		if err := try("steal", in); err != nil || !strings.Contains(last(), "nyolong") {
+			t.Errorf("%s: %v, %s", in, err, last())
+		}
+	}
+	if len(x.Hero.Items) != 0 || x.Hero.Gold != 0 || x.Hero.Potions != 0 || !slices.Equal(thief.Hero.Items, []string{"Ruby"}) || thief.Hero.Gold != 10 || thief.Hero.Potions != 1 {
+		t.Errorf("%+v\n%+v", x.Hero, thief.Hero)
+	}
+	rolls := len(g.Log)
+	for _, in := range []string{`{"hero":"q","item":"ruby"}`, `{"hero":"q","gold":5}`, `{"hero":"q"}`, `{"hero":"p0","item":"ruby"}`, `{"hero":"nobody","item":"ruby"}`} {
+		if try("steal", in) == nil {
+			t.Errorf("%s went through", in)
+		}
+	}
+	for _, e := range g.Log[rolls:] {
+		if e.T == "roll" {
+			t.Error("rolled for something that cannot be stolen")
+		}
+	}
+
+	// A caught thief gets nothing, and the friend is careful until they sleep.
+	x.HP, x.Hero.Gold = 5, 10
+	thief.Hero.Base["dex"] = 1
+	for !x.Wary {
+		x.Hero.Gold, thief.Hero.Gold = 10, 10
+		if err := try("steal", `{"hero":"q","gold":5}`); err != nil || x.Wary != strings.Contains(last(), "mergokin") || x.Wary != (x.Hero.Gold == 10) || x.Hero.Gold+thief.Hero.Gold != 20 {
+			t.Fatalf("%v: %d gold, %s", err, x.Hero.Gold, last())
+		}
+	}
+	try("steal", `{"hero":"q","gold":5}`)
+	if i := slices.IndexFunc(g.Log[len(g.Log)-4:], func(e *Entry) bool { return e.T == "roll" }); g.Log[len(g.Log)-4+i].Roll.DC != 15+x.Sheet().Skills["perception"] {
+		t.Error("a wary friend is as easy to rob as before")
+	}
+	if x.restore(); x.Wary {
+		t.Error("still wary after a night")
+	}
+
+	// Giving in words moves the thing too.
+	if err := try("hand_over", `{"hero":"q","item":"Ruby"}`); err != nil || len(thief.Hero.Items) != 0 || !slices.Equal(x.Hero.Items, []string{"Ruby"}) {
+		t.Errorf("%v: %v, %v", err, thief.Hero.Items, x.Hero.Items)
+	}
+	// Nobody can reach a friend who is elsewhere.
+	g.split([]*Seat{x})
+	if try("steal", `{"hero":"q","item":"Ruby"}`) == nil {
+		t.Error("stole from someone who is not here")
+	}
+}
+
+func TestWornThingsStay(t *testing.T) {
+	g := newGame("English", 0, hero(t, "human", "rogue", "criminal", 0), hero(t, "human", "cleric", "soldier", 0))
+	if err := g.steal(g.Seats[0], g.Seats[1], Action{Item: "Chain shirt"}); err == nil || len(g.Seats[0].Hero.Gear) != len(rules.Classes["rogue"].Weapons)+1 {
+		t.Errorf("stole the shirt off their back: %v", err)
+	}
+}
