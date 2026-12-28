@@ -26,11 +26,17 @@ function LogEntry({ e, fresh }: { e: Entry; fresh: boolean }) {
     <div><strong>{e.who}: {t(e.label)}</strong><small>{e.why}{e.rolls.length > 1 && ` (${e.adv > 0 ? t`advantage` : t`disadvantage`}: ${e.rolls.join(', ')})`}</small>{e.pick} {signed(e.bonus)} = <b>{e.total}</b> {!e.attack && t`against ${e.dc}`} <em>{outcome(e)}</em></div></div>;
 }
 
-/** The story so far. Follows new text unless the player has scrolled up to read. */
+/** The story so far. Follows new text until the player scrolls up to read, and again once they are back at the end. */
 function Log({ g, live, shown }: { g: Game; live: string; shown: boolean }) {
-  const box = useRef<HTMLDivElement>(null), follow = useRef(true), opened = useRef(g.log.at(-1)?.id ?? 0);
-  useLayoutEffect(() => { if (follow.current) box.current!.scrollTop = box.current!.scrollHeight; }, [g, live, shown]);
-  return <div class="tale-log" ref={box} tabIndex={0} aria-label={t`Story`} onScroll={e => { const b = e.currentTarget; if (b.clientHeight) follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 140; }}>
+  const box = useRef<HTMLDivElement>(null), last = useRef(0), opened = useRef(g.log.at(-1)?.id ?? 0), [follow, setFollow] = useState(true);
+  useLayoutEffect(() => { const b = box.current!; if (follow) { b.scrollTop = b.scrollHeight; last.current = b.scrollTop; } }, [g, live, shown, follow]);
+  // While following, the browser must not shift the text by itself: that looks like the player scrolling up.
+  return <div class="tale-log" ref={box} style={{ overflowAnchor: follow ? 'none' : 'auto' }} tabIndex={0} aria-label={t`Story`} onScroll={e => {
+    const b = e.currentTarget, gap = b.scrollHeight - b.scrollTop - b.clientHeight; if (!b.clientHeight) return;
+    const up = b.scrollTop < last.current;
+    if (gap < (up ? 2 : 40)) setFollow(true); else if (up) setFollow(false);
+    last.current = b.scrollTop;
+  }}>
     {g.log.map(e => <LogEntry key={e.id} e={e} fresh={e.id > opened.current} />)}{g.busy && <p key="live" class="n live" aria-label={live ? undefined : t`The narrator is thinking`}>{live}</p>}</div>;
 }
 
