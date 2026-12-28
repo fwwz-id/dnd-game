@@ -4,6 +4,7 @@
 package game
 
 import (
+	"bytes"
 	"cmp"
 	_ "embed"
 	"encoding/json/v2"
@@ -108,7 +109,9 @@ type Class struct {
 	Features map[int][]string `json:"features"`
 }
 
-// Spell kinds: attack | save | missile | heal | ward | control | mark | story.
+// Spell kinds: attack | save | missile | heal | ward | control | mark | story, and
+// smite (part of an attack), reaction (happens by itself), step (to another square),
+// push, heat and spikes.
 // Up is the extra dice per higher slot. Areas are a cone or a wave from the hero,
 // or a ball or cube further away.
 type Spell struct {
@@ -134,13 +137,31 @@ type Spell struct {
 	Drain    bool     `json:"drain"`
 	Rays     int      `json:"rays"`   // attacks, and one more per higher slot
 	Ritual   bool     `json:"ritual"` // free outside fights, for ten more minutes
+	Again    string   `json:"again"`  // what it costs to use it again while it lasts: action or bonus
+	Tick     string   `json:"tick"`   // damage at the start of each turn of the foe
+	Shake    bool     `json:"shake"`  // the foe saves again at the end of its turns
+	Count    int      `json:"count"`  // foes, and one more per higher slot
+	Long     bool     `json:"long"`   // of use outside fights too
+	Slow     bool     `json:"slow"`   // takes minutes
+	Flat     bool     `json:"flat"`   // heals without the ability of the caster
+	Metal    bool     `json:"metal"`  // only for foes with metal on them
 	Range    int      `json:"range"`
 	Area     string   `json:"area"`
 	Size     int      `json:"size"`
 }
 
 // hostile spells need a foe.
-func (s *Spell) hostile() bool { return s.Kind != "heal" && s.Kind != "ward" && s.Kind != "story" }
+func (s *Spell) hostile() bool {
+	return !slices.Contains([]string{"heal", "ward", "story", "step", "smite", "reaction"}, s.Kind)
+}
+
+// more is some dice of the spell with those of a higher slot.
+func (s *Spell) more(dice string, up int) string {
+	if s.Up != "" {
+		dice += strings.Repeat("+"+s.Up, up)
+	}
+	return dice
+}
 
 // Blow is an attack by a monster.
 type Blow struct {
@@ -168,6 +189,7 @@ type Monster struct {
 	Pack      bool     `json:"pack"`   // bites better next to a friend
 	Nimble    bool     `json:"nimble"` // slips away without a free attack
 	Humanoid  bool     `json:"humanoid"`
+	Metal     bool     `json:"metal"`     // holds or wears some
 	Unnatural bool     `json:"unnatural"` // undead, fiend or fey
 	Fortitude bool     `json:"fortitude"`
 	Immune    []string `json:"immune"`
@@ -205,6 +227,9 @@ var rules struct {
 
 var skillKeys, spellKeys, monsterKeys []string
 
+// later is the spells that came to the game later, from Dancing Lights on.
+var later = map[string]bool{}
+
 func init() {
 	if err := json.Unmarshal(rulesJSON, &rules); err != nil {
 		panic(err)
@@ -228,6 +253,10 @@ func init() {
 	}
 	skillKeys = slices.Sorted(maps.Keys(rules.Skills))
 	spellKeys = slices.Sorted(maps.Keys(rules.Spells))
+	where := func(id string) int { return bytes.Index(rulesJSON, []byte(`"`+id+`": {"level"`)) }
+	for _, id := range spellKeys {
+		later[id] = where(id) >= where("dancing-lights")
+	}
 	monsterKeys = slices.Sorted(maps.Keys(rules.Monsters))
 	if err := json.Unmarshal(adventuresJSON, &Adventures); err != nil {
 		panic(err)
@@ -427,6 +456,9 @@ type Attack struct {
 	fix          func(v, sides int) int // changes the damage dice
 	rider        string
 	smite        int
+	with         string // a smite spell
+	up           int    // the levels of its slot above the spell's own
+	metal        bool   // only hits foes with metal on them
 }
 
 // Sheet is everything derived from a hero: scores, AC, HP, attacks, slots.
@@ -475,7 +507,12 @@ func (s *Sheet) melee() Attack {
 // spell is an attack spell as an attack, without its dice.
 func (s *Sheet) spell(id string) Attack {
 	sp := rules.Spells[id]
-	return Attack{Name: sp.Name, Hit: s.SpellHit, Type: sp.Type, Ranged: sp.Range > 5, Range: sp.Range / 5, Long: sp.Range / 5, spell: true, rider: sp.Rider, drain: sp.Drain}
+	if id == "true-strike" { // a weapon, but with magic behind it
+		a := s.Attacks[0]
+		a.Name, a.Hit, a.Bonus = sp.Name, a.Hit+s.SpellMod-s.Mods[a.Ability], a.Bonus+s.SpellMod-s.Mods[a.Ability]
+		return a
+	}
+	return Attack{Name: sp.Name, Hit: s.SpellHit, Type: sp.Type, Ranged: sp.Range > 5, Range: sp.Range / 5, Long: sp.Range / 5, spell: true, rider: sp.Rider, drain: sp.Drain, metal: sp.Metal}
 }
 
 func (s *Sheet) knows(spell string) bool {
@@ -565,9 +602,6 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	if shield {
 		s.AC += 2
 	}
-	if effects.has("faith") {
-		s.AC += 2
-	}
 	s.outfit(h, options, shield)
 	if effects.has("sacred") {
 		for i := range s.Attacks {
@@ -586,6 +620,7 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 		s.SpellHit = s.SpellMod + prof
 		s.SpellDC = 8 + s.SpellHit
 	}
+	s.enchant(h, effects)
 	maps.Copy(s.Free, bg.Free)
 	maps.Copy(s.Free, c.Free)
 	s.Spells = h.picks("spells")
@@ -631,7 +666,59 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	if effects.has("longstrider") {
 		s.Speed += 2
 	}
+	if effects.has("jumping") {
+		s.Speed += 4
+	}
+	if effects.has("antidote") {
+		s.Resist = union(s.Resist, []string{"poison"})
+	}
+	if effects.has("faith") {
+		s.AC += 2
+	}
+	if effects.has("bond") {
+		s.AC++
+		for k := range s.Saves {
+			s.Saves[k]++
+		}
+	}
+	if effects.has("barkskin") {
+		s.AC = max(s.AC, 17)
+	}
+	if effects.has("shield") {
+		s.AC += 5
+	}
 	return s
+}
+
+// staff is the staff that Shillelagh works on.
+func (s *Sheet) staff() *Attack {
+	if i := slices.IndexFunc(s.Attacks, func(a Attack) bool { return a.ID == "quarterstaff" }); i >= 0 {
+		return &s.Attacks[i]
+	}
+	return nil
+}
+
+// enchant puts spells on the weapons.
+func (s *Sheet) enchant(h *Hero, effects Effects) {
+	if a := s.staff(); a != nil && effects.has("shillelagh") {
+		if better := s.SpellMod - s.Mods[a.Ability]; better > 0 {
+			a.Hit, a.Bonus = a.Hit+better, a.Bonus+better
+		}
+		if a.Dmg = "1d8"; h.Level >= 5 {
+			a.Dmg = "1d10"
+		}
+	}
+	if x := effects.find("magicweapon"); x != nil {
+		for i := range s.Attacks {
+			if a := &s.Attacks[i]; a.ID != "unarmed" {
+				a.Hit, a.Bonus = a.Hit+1+min(1, x.N), a.Bonus+1+min(1, x.N)
+			}
+		}
+	}
+	if x := effects.find("flameblade"); x != nil {
+		sp := rules.Spells["flame-blade"]
+		s.Attacks = append(s.Attacks, Attack{ID: "flameblade", Name: sp.Name, Hit: s.SpellHit, Dmg: sp.more(sp.Dmg, x.N), Bonus: s.SpellMod, Ability: h.class().Cast, Type: sp.Type, Range: 1, Long: 1, spell: true})
+	}
 }
 
 type levelUp struct {

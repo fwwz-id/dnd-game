@@ -74,7 +74,8 @@ func press(g *Party, s *Seat) Action {
 	var acts []Action
 	for _, a := range g.abilities(s) {
 		ready := a.Cost == "free" && (a.ID != "surge" || t.Action == 0) || a.Cost == "bonus" && t.Bonus > 0 || a.Cost == "action" && t.Action > 0
-		safe := !slices.Contains([]string{"breath", "exhale", "land"}, a.ID) || len(b.Areas[a.ID]) > 0
+		area, again := strings.CutPrefix(a.ID, "again:")
+		safe := !(slices.Contains([]string{"breath", "exhale", "land"}, a.ID) || again && rules.Spells[area].Area != "") || len(b.Areas[a.ID]) > 0
 		walks := slices.Contains([]string{"dash", "disengage", "dodge", "help"}, a.ID)
 		if a.Left > 0 && a.Off == "" && ready && safe && (!walks || rand.IntN(20) == 0) && a.ID != "inspire" && !(a.ID == "layonhands" && s.HP >= sh.HPMax) {
 			acts = append(acts, Action{Type: "ability", ID: a.ID})
@@ -86,8 +87,14 @@ func press(g *Party, s *Seat) Action {
 		if sp.hostile() && len(b.Aims[id]) == 0 && (len(b.Areas[id]) == 0 || b.Areas[id][0].score < 10) {
 			continue
 		}
-		if sp.Kind != "story" && s.canCast(id) && !s.Effects.has("rage", "form") && (sp.Bonus && t.Bonus > 0 || !sp.Bonus && t.Action > 0 && !t.Surged) && !(sp.Level > 0 && t.Cast && s.Free[id] == 0) {
-			acts = append(acts, Action{Type: "cast", Spell: id})
+		odd := slices.Contains([]string{"story", "smite", "reaction"}, sp.Kind) || sp.Slow || sp.Effect == "stable" && g.dying(s) == nil ||
+			sp.Effect == "bond" || sp.Effect == "shillelagh" && sh.staff() == nil || sp.Effect != "" && s.Effects.has(sp.Effect)
+		if !odd && s.canCast(id) && !s.Effects.has("rage", "form") && (sp.Bonus && t.Bonus > 0 || !sp.Bonus && t.Action > 0 && !t.Surged) && !(sp.Level > 0 && t.Cast && s.Free[id] == 0) {
+			act := Action{Type: "cast", Spell: id}
+			if sp.Effect == "stable" {
+				act.Target = g.dying(s).ID
+			}
+			acts = append(acts, act)
 		}
 	}
 	if len(acts) > 0 && rand.Float64() < 0.6 {
@@ -103,7 +110,13 @@ func press(g *Party, s *Seat) Action {
 	}
 	for _, a := range sh.Attacks {
 		if len(b.Aims[a.ID]) > 0 {
-			return Action{Type: "attack", Weapon: a.ID}
+			act := Action{Type: "attack", Weapon: a.ID}
+			for _, id := range sh.Spells {
+				if sp := rules.Spells[id]; sp.Kind == "smite" && s.canCast(id) && t.Bonus > 0 && !t.Cast && !s.Effects.has("rage") && (!a.Ranged || id == "ensnaring-strike") {
+					act.Smite, act.Spell = true, id
+				}
+			}
+			return act
 		}
 	}
 	if t.Action > 0 && t.Steps == 0 {

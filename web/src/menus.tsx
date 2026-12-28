@@ -14,7 +14,7 @@ export const hpOf = (s: Seat) => t`${s.hp} of ${s.sheet.hpMax} HP`;
 export const Bar = ({ hp, max, hero }: { hp: number; max: number; hero?: boolean }) => <div class={`hp ${hero ? 'h' : ''} ${hp / max < 0.35 ? 'low' : ''}`}><i style={{ width: `${Math.max(0, Math.min(100, 100 * hp / max))}%` }} /></div>;
 
 /** Animal shapes are named after the animal. */
-export const powerName = (a: Power) => a.id.startsWith('form:') ? `Wild Shape: ${t(MONSTERS[a.id.slice(5)].name)}` : t(a.name);
+export const powerName = (a: Power) => a.id.startsWith('form:') ? `Wild Shape: ${t(MONSTERS[a.id.slice(5)].name)}` : a.id.startsWith('react:') ? `${t`Reaction`}: ${SPELLS[a.id.slice(6)].name}` : t(a.name);
 
 type Thing = { name: string; kind: 'gear' | 'potion' | 'gold' | 'item'; note: string; n: number; kit?: Kit };
 /** What a piece of gear does, in words and numbers. */
@@ -46,7 +46,7 @@ export function Bag({ me, act, canDrink, ready, use, give }: { me: Seat; act: Ac
 export function Skills({ me, use, act }: { me: Seat; use?: (a: { skill: string }) => Promise<unknown>; /** Only between fights, which have their own buttons for powers. */ act?: Act }) {
   const s = me.sheet, keys = [...SKILL_KEYS].sort((a, b) => s.skills[b] - s.skills[a]), [open, pick] = useState(keys[0]);
   const fresh = me.choices.some(d => d.new && d.open), choices = <Choices list={me.choices} choose={act && ((id, picks) => act({ type: 'choose', id, picks }))} />;
-  return <>{fresh && choices}{act && me.abilities.length > 0 && <><h2>{t`Powers`}</h2><div class="arms">{me.abilities.map(a => <Button key={a.id} class={a.left && !a.off ? '' : 'off'} disabled={!a.left} act={() => a.off ? toast(a.off) : act({ type: 'ability', id: a.id })}><b>{powerName(a)}</b><small>{t(a.note)}. {left(a.left)}</small></Button>)}</div></>}
+  return <>{fresh && choices}{act && me.abilities.length > 0 && <><h2>{t`Powers`}</h2><div class="arms">{me.abilities.map(a => <Button key={a.id} class={!a.left || a.off ? 'off' : a.on ? 'on' : ''} disabled={!a.left} act={() => a.off ? toast(a.off) : act({ type: 'ability', id: a.id })}><b>{powerName(a)}</b><small>{t(a.note)}. {a.id.startsWith('react:') ? (a.on ? t`Now: on` : t`Now: off`) : left(a.left)}</small></Button>)}</div></>}
     <h2>{t`${me.hero.name}’s skills`}</h2><p class="note">{t`Pick a skill to use it, or just say what you do and the narrator picks one. The number is added to your d20.`}</p>
     <div class="lines">{keys.map(k => <Fragment key={k}><button aria-pressed={k === open} onClick={() => pick(k)}><span><Term name={SKILLS[k][0]} />{s.trained.includes(k) && <small>{t`Trained`}</small>}{k === open && <small>{help(SKILL_HELP[k])}</small>}</span><strong>{signed(s.skills[k])}</strong></button>{k === open && <Button class="btn" disabled={!use} act={() => use!({ skill: k })}>{t`Use ${t(SKILLS[k][0])}`}</Button>}</Fragment>)}</div>
     {!fresh && choices}</>;
