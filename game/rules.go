@@ -63,14 +63,21 @@ type Weapon struct {
 	Finesse bool   `json:"finesse"`
 	Ranged  bool   `json:"ranged"`
 	Mastery string `json:"mastery"`
+	Martial bool   `json:"martial"` // needs more training than a simple weapon
+	Light   bool   `json:"light"`
+	Heavy   bool   `json:"heavy"`
+	Two     bool   `json:"two"`   // needs both hands
 	Range   int    `json:"range"` // for shooting or throwing
 	Long    int    `json:"long"`  // with disadvantage
 }
 
 type Armor struct {
 	Name   string `json:"name"`
+	Kind   string `json:"kind"` // light, medium, heavy or shield
 	Base   int    `json:"base"`
 	MaxDex *int   `json:"maxDex"`
+	Str    int    `json:"str"`   // weaker heroes walk slower in it
+	Noisy  bool   `json:"noisy"` // disadvantage on Stealth
 }
 
 type Class struct {
@@ -80,7 +87,9 @@ type Class struct {
 	Saves     []string         `json:"saves"`
 	Pick      int              `json:"pick"`
 	Skills    []string         `json:"skills"`
-	Weapons   []string         `json:"weapons"`
+	Martial   string           `json:"martial"` // the martial weapons they are trained with: all, light, or finesse, which includes light
+	Wears     []string         `json:"wears"`   // the kinds of armor they are trained with
+	Weapons   []string         `json:"weapons"` // what they start with, like armor and shield
 	Armor     string           `json:"armor"`
 	Shield    bool             `json:"shield"`
 	Items     []string         `json:"items"`
@@ -203,6 +212,14 @@ func init() {
 		}
 		rules.Monsters[id] = m
 	}
+	for id, w := range rules.Weapons {
+		if id != "unarmed" {
+			gearNames[id] = w.Name
+		}
+	}
+	for id, a := range rules.Armor {
+		gearNames[id] = a.Name
+	}
 	skillKeys = slices.Sorted(maps.Keys(rules.Skills))
 	spellKeys = slices.Sorted(maps.Keys(rules.Spells))
 	monsterKeys = slices.Sorted(maps.Keys(rules.Monsters))
@@ -237,6 +254,7 @@ type Hero struct {
 	XP         int            `json:"xp"`
 	Gold       int            `json:"gold"`
 	Potions    int            `json:"potions"`
+	Gear       []Gear         `json:"gear"`
 	Items      []string       `json:"items"`
 	Victories  int            `json:"victories"`
 }
@@ -347,11 +365,13 @@ func BuildHero(c Hero) (*Hero, error) {
 	if !allowed(c.Spells, spellsFor(c.Cls, 1), cl.Spells) {
 		return nil, bad("Choose %d level 1 spells.", cl.Spells)
 	}
-	return &Hero{
+	h := &Hero{
 		Name: name, Species: c.Species, Lineage: c.Lineage, Cls: c.Cls, Background: c.Background, Base: base, Bonus: bonus, ASI: map[string]int{},
 		Skills: c.Skills, Cantrips: c.Cantrips, Spells: c.Spells, Look: clamp(c.Look, 0, 5), Bio: cut(c.Bio, 600),
 		Level: 1, Gold: bg.Gold + cl.Gold, Potions: 2, Items: slices.Clone(cl.Items),
-	}, nil
+	}
+	h.Outfit()
+	return h, nil
 }
 
 // allowed reports whether picks are n different entries of from.
@@ -379,6 +399,7 @@ type Attack struct {
 	Long    int    `json:"long"`
 
 	spell, drain bool
+	unwieldy     bool // too heavy for this hero
 	rider        string
 	smite        int
 }
@@ -409,7 +430,10 @@ type Sheet struct {
 	Breath         string         `json:"breath"`
 	Giant          string         `json:"giant"`
 	Features       []string       `json:"features"`
-	ArmorName      string         `json:"armorName"`
+	Kit            []Kit          `json:"kit"` // the hero's gear, in the same order
+
+	fist  Attack
+	noisy bool
 }
 
 // melee is what a hero hits with when a foe walks away.
@@ -420,7 +444,7 @@ func (s *Sheet) melee() Attack {
 			return a
 		}
 	}
-	return s.Attacks[0]
+	return s.fist
 }
 
 // spell is an attack spell as an attack, without its dice.
@@ -479,55 +503,33 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	}
 	s.HPMax = c.HD + s.Mods["con"] + (h.Level-1)*max(1, c.HD/2+1+s.Mods["con"]) + sp.HPPerLevel*h.Level
 
-	armor := rules.Armor[c.Armor]
+	armor, shield := h.worn()
 	dex := s.Mods["dex"]
-	s.ArmorName = armor.Name
-	s.AC = armor.Base + dex
-	if armor.MaxDex != nil {
-		s.AC = armor.Base + min(dex, *armor.MaxDex)
-	}
-	switch h.Cls {
-	case "barbarian":
-		s.AC = 10 + dex + s.Mods["con"]
-	case "monk":
-		s.AC = 10 + dex + s.Mods["wis"]
-	}
-	if c.Armor == "none" {
-		s.ArmorName = "Unarmored"
-		if effects.has("magearmor") {
-			s.AC = max(s.AC, 13+dex)
+	s.AC = 10 + dex
+	switch {
+	case armor != nil:
+		s.AC, s.noisy = armor.Base+dex, armor.Noisy
+		if armor.MaxDex != nil {
+			s.AC = armor.Base + min(dex, *armor.MaxDex)
 		}
+		if c.Defense {
+			s.AC++
+		}
+	case h.Cls == "barbarian":
+		s.AC += s.Mods["con"]
+	case h.Cls == "monk":
+		s.AC += s.Mods["wis"]
 	}
-	if c.Shield {
+	if armor == nil && effects.has("magearmor") {
+		s.AC = max(s.AC, 13+dex)
+	}
+	if shield {
 		s.AC += 2
-		s.ArmorName += " and shield"
-	}
-	if c.Defense {
-		s.AC++
 	}
 	if effects.has("faith") {
 		s.AC += 2
 	}
-
-	for _, id := range c.Weapons {
-		w := rules.Weapons[id]
-		a := Attack{ID: id, Name: w.Name, Dmg: w.Dmg, Ability: "str", Type: w.Type, Ranged: w.Ranged, Finesse: w.Finesse, Range: max(1, w.Range/5), Long: max(1, w.Long/5)}
-		if w.Ranged || ((w.Finesse || h.Cls == "monk") && dex > s.Mods["str"]) {
-			a.Ability = "dex"
-		}
-		if h.Cls == "monk" {
-			a.Dmg = "1d6"
-			if h.Level >= 5 {
-				a.Dmg = "1d8"
-			}
-		}
-		if c.Mastery {
-			a.Mastery = w.Mastery
-		}
-		a.Bonus = s.Mods[a.Ability]
-		a.Hit = a.Bonus + prof
-		s.Attacks = append(s.Attacks, a)
-	}
+	s.outfit(h, shield)
 
 	cast := cmp.Or(c.Cast, bg.CastWith)
 	if cast == "" && ln.Cantrips != nil {
@@ -554,6 +556,9 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	s.Speed = cmp.Or(ln.Speed, sp.Speed, 30) / 5
 	if slices.Contains(s.Features, "Unarmored Movement") || slices.Contains(s.Features, "Fast Movement") {
 		s.Speed += 2
+	}
+	if armor != nil && s.Scores["str"] < armor.Str {
+		s.Speed -= 2
 	}
 	if slices.Contains(s.Features, "Extra Attack") {
 		s.AttacksPerTurn = 2

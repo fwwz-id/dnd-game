@@ -35,6 +35,9 @@ function keysIn(src: string) {
   return keys;
 }
 
+/** What a rules file tells players: its errors, and notes on gear. */
+const messages = (file: string) => [...readFileSync(new URL(`../../game/${file}`, import.meta.url), 'utf8').matchAll(/(?:bad\(|k\.(?:Off|Note) = )"([^"%]+)"/g)].map(m => m[1]);
+
 test('every sentence on the screens and in the rules has Indonesian', () => {
   const lineages = Object.values<any>(R.SPECIES).flatMap((s: any) => Object.values(s.lineages || {}));
   const words = [
@@ -42,6 +45,7 @@ test('every sentence on the screens and in the rules has Indonesian', () => {
     ...Object.values(R.ABILITIES), ...Object.values<any>(R.SKILLS).map(s => s[0]),
     ...Object.values<any>(R.SPECIES).flatMap(s => [s.blurb, s.lineageLabel, ...s.traits]), ...lineages.flatMap(l => [l.note, l.breath]),
     ...Object.values<any>(R.CLASSES).flatMap(c => [c.blurb, ...(c.items || [])]), ...Object.values<any>(R.BACKGROUNDS).flatMap(b => [b.name, b.blurb, b.feat]),
+    ...[...Object.values<any>(R.WEAPONS), ...Object.values<any>(R.ARMOR)].map(x => x.name), ...messages('pack.go'),
     ...Object.values<any>(R.SPELLS).flatMap(s => [s.text, s.type]),
   ].filter(Boolean);
   assert.ok(words.length > 300);

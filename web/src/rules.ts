@@ -10,10 +10,12 @@ type Class = { name: string; blurb: string; prime: Ability[]; pick: number; skil
 type Background = { name: string; blurb: string; abilities: Ability[]; skills: string[]; cantrips?: string[]; free?: Record<string, number>; castWith?: Ability; feat: string };
 export type Spell = { name: string; level: number; classes: string[]; kind: string; text: string; type?: string; dmg?: string; bonus?: boolean; party?: boolean; self?: boolean; effect?: string; /** In feet, five to a square. */ range?: number; area?: string };
 export type Attack = { id: string; name: string; hit: number; dmg: string; bonus: number; type: string; /** In squares. */ range: number };
+/** A weapon or piece of armor in the pack. */
+export type Kit = { id: string; name: string; /** In hand or worn. */ on: boolean; /** Why it cannot be used. */ off?: string; note?: string };
 export type Power = { id: string; name: string; cost: 'free' | 'bonus' | 'action'; left: number; note: string; /** Why it cannot be used now. */ off?: string };
 export type Draft = { step: number; species: string; lineage: string | null; cls: string; background: string; look: number; name: string; bio: string; method: 'array' | 'points'; base: Scores; bonus: Partial<Scores>; skills: string[]; cantrips: string[]; spells: string[] };
 export type Hero = Omit<Draft, 'step' | 'method'> & { id: string; level: number; xp: number; gold: number; potions: number; items: string[]; victories: number };
-export type Sheet = { hpMax: number; ac: number; init: number; spellDC: number; mods: Scores; scores: Scores; saves: Scores; skills: Record<string, number>; trained: string[]; attacks: Attack[]; attacksPerTurn: number; cantrips: string[]; spells: string[]; slots: number[]; features: string[]; armorName: string };
+export type Sheet = { hpMax: number; ac: number; init: number; spellDC: number; mods: Scores; scores: Scores; saves: Scores; skills: Record<string, number>; trained: string[]; attacks: Attack[]; attacksPerTurn: number; cantrips: string[]; spells: string[]; slots: number[]; features: string[]; kit: Kit[] };
 type Build = Pick<Draft, 'species' | 'lineage' | 'cls' | 'background'>;
 type Suggestion = Pick<Draft, 'base' | 'bonus' | 'skills' | 'cantrips' | 'spells'>;
 
@@ -22,7 +24,8 @@ export const CLASSES = R.CLASSES as unknown as Record<string, Class>;
 export const BACKGROUNDS = R.BACKGROUNDS as unknown as Record<string, Background>;
 export const SPELLS: Record<string, Spell> = R.SPELLS;
 export const SKILLS = R.SKILLS as unknown as Record<string, [name: string, ability: Ability]>;
-export const WEAPONS: Record<string, { name: string }> = R.WEAPONS;
+export const WEAPONS: Record<string, { name: string; two?: boolean }> = R.WEAPONS;
+export const ARMOR: Record<string, { name: string; kind: string; base?: number; maxDex?: number }> = R.ARMOR;
 export const MONSTERS: Record<string, { kind: string }> = R.MONSTERS;
 export const POINT_COST: Record<number, number> = R.POINT_COST;
 export const { ABILITIES, STANDARD_ARRAY, POINT_BUDGET, XP_FOR, MAX_LEVEL } = R;

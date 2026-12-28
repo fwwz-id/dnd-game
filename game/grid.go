@@ -411,7 +411,7 @@ func (g *Party) aim(s *Seat, f *Foe, a Attack) (Aim, error) {
 	near, shot, has := n <= 1, a.Range > 1 && (a.Ranged || n > 1), f.Effects.has
 	plus := has(helpless...) || has("outlined", "restrained", "exposed", "vexed") || (has("prone") && near) || f.helped(s) ||
 		s.Effects.has("hidden") || (s.Effects.has("reckless") && a.Ability == "str") || (a.spell && s.Effects.has("sorcery"))
-	minus := s.Effects.has("poisoned", "restrained") || (has("prone") && !near) || n > a.Range || (shot && g.pressed(true, from))
+	minus := a.unwieldy || s.Effects.has("poisoned", "restrained") || (has("prone") && !near) || n > a.Range || (shot && g.pressed(true, from))
 	out := Aim{Need: clamp(f.monster().AC+cover-a.Hit, 2, 20), Cover: cover}
 	if plus && !minus {
 		out.Adv = 1

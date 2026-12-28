@@ -1,0 +1,308 @@
+package game
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// What heroes own: weapons and armor they can use, and things from the story.
+
+// Gear is a weapon or a piece of armor. A hero's first weapon is the one in hand.
+type Gear struct {
+	ID   string `json:"id"`   // in the rules
+	Name string `json:"name"` // the same as in the rules, unless the story gave it its own
+	On   bool   `json:"on"`   // worn, for armor and shields
+}
+
+// Kit is a piece of gear as its owner can use it now.
+type Kit struct {
+	Gear
+	Off  string `json:"off,omitzero"`  // why it cannot be used
+	Note string `json:"note,omitzero"` // a drawback of using it
+}
+
+const packSize = 30
+
+// gearNames are the names of all gear by id. Fists are not in it, so nobody can hand them over.
+var gearNames = map[string]string{}
+
+// Outfit gives a hero what their class starts with, also when they were made before gear was kept.
+func (h *Hero) Outfit() {
+	if h.Gear != nil {
+		return
+	}
+	c := rules.Classes[h.Cls]
+	for _, id := range c.Weapons {
+		h.Gear = append(h.Gear, Gear{ID: id, Name: rules.Weapons[id].Name})
+	}
+	if c.Armor != "" {
+		h.Gear = append(h.Gear, Gear{c.Armor, rules.Armor[c.Armor].Name, true})
+	}
+	if c.Shield {
+		h.Gear = append(h.Gear, Gear{"shield", rules.Armor["shield"].Name, true})
+	}
+}
+
+func (h *Hero) worn() (armor *Armor, shield bool) {
+	for _, g := range h.Gear {
+		if a := rules.Armor[g.ID]; g.On && a.Kind == "shield" {
+			shield = true
+		} else if g.On {
+			armor = &a
+		}
+	}
+	return armor, shield
+}
+
+// masters reports whether a class is trained with a weapon.
+func (c *Class) masters(w *Weapon) bool {
+	return !w.Martial || c.Martial == "all" || (w.Light && c.Martial != "") || (w.Finesse && c.Martial == "finesse")
+}
+
+// attack is what a hero does with a weapon.
+func (s *Sheet) attack(h *Hero, id, name string) Attack {
+	c, w := rules.Classes[h.Cls], rules.Weapons[id]
+	a := Attack{ID: id, Name: name, Dmg: w.Dmg, Ability: "str", Type: w.Type, Ranged: w.Ranged, Finesse: w.Finesse, Range: max(1, w.Range/5), Long: max(1, w.Long/5)}
+	martialArts := h.Cls == "monk" && !w.Ranged && (!w.Martial || w.Light)
+	if w.Ranged || ((w.Finesse || martialArts) && s.Mods["dex"] > s.Mods["str"]) {
+		a.Ability = "dex"
+	}
+	if martialArts {
+		a.Dmg = "1d6"
+		if h.Level >= 5 {
+			a.Dmg = "1d8"
+		}
+	}
+	a.Bonus = s.Mods[a.Ability]
+	a.Hit = a.Bonus
+	if c.masters(&w) {
+		a.Hit += s.Prof
+		if c.Mastery {
+			a.Mastery = w.Mastery
+		}
+	}
+	needs := "str"
+	if w.Ranged {
+		needs = "dex"
+	}
+	a.unwieldy = w.Heavy && s.Scores[needs] < 13
+	return a
+}
+
+// outfit fills in the attacks and what each piece of gear is good for.
+func (s *Sheet) outfit(h *Hero, shield bool) {
+	c := rules.Classes[h.Cls]
+	s.fist = s.attack(h, "unarmed", rules.Weapons["unarmed"].Name)
+	for _, g := range h.Gear {
+		k := Kit{Gear: g}
+		if w, ok := rules.Weapons[g.ID]; !ok {
+			if a := rules.Armor[g.ID]; !slices.Contains(c.Wears, a.Kind) {
+				k.Off = "Your class is not trained to wear this."
+			} else if s.Scores["str"] < a.Str {
+				k.Note = "Too heavy for you, so you walk two squares less."
+			} else if a.Noisy {
+				k.Note = "It is noisy, so sneaking is harder."
+			}
+		} else if w.Two && shield {
+			k.Off = "It needs both hands. Take off your shield first."
+		} else {
+			a := s.attack(h, g.ID, g.Name)
+			if !c.masters(&w) {
+				k.Note = "Your class is not trained with this, so it hits less often."
+			} else if a.unwieldy {
+				k.Note = "Too heavy for you, so it hits less often."
+			}
+			k.On = len(s.Attacks) == 0
+			// Two of the same weapon are one choice in a fight.
+			if !slices.ContainsFunc(s.Attacks, func(b Attack) bool { return b.ID == a.ID }) {
+				s.Attacks = append(s.Attacks, a)
+			}
+		}
+		s.Kit = append(s.Kit, k)
+	}
+	if s.Attacks == nil {
+		s.Attacks = []Attack{s.fist}
+	}
+}
+
+func (h *Hero) full() bool { return len(h.Gear)+len(h.Items) >= packSize }
+
+// receive puts something in the pack and returns its name. Gear is recognised by its name when the id is left out.
+func (h *Hero) receive(name, id string) string {
+	for k, n := range gearNames {
+		if id == "" && strings.EqualFold(n, name) {
+			name, id = n, k
+		}
+	}
+	if id == "" {
+		h.Items = append(h.Items, name)
+	} else {
+		h.Gear = append(h.Gear, Gear{ID: id, Name: name})
+	}
+	return name
+}
+
+// gear finds a piece by name: the one that is worn, or rather a spare one.
+func (h *Hero) gear(name string, worn bool) int {
+	is := func(g Gear) bool { return strings.EqualFold(g.Name, name) }
+	if i := slices.IndexFunc(h.Gear, func(g Gear) bool { return is(g) && g.On == worn }); i >= 0 {
+		return i
+	}
+	return slices.IndexFunc(h.Gear, is)
+}
+
+func (h *Hero) item(name string) int {
+	return slices.IndexFunc(h.Items, func(x string) bool { return strings.EqualFold(x, name) })
+}
+
+var errNotOwned = bad("That is not in your pack.")
+
+// remove takes one thing out of the pack. id is set for gear.
+func (h *Hero) remove(name string) (found, id string, err error) {
+	if i := h.item(name); i >= 0 {
+		found = h.Items[i]
+		h.Items = slices.Delete(h.Items, i, i+1)
+		return found, "", nil
+	}
+	i := h.gear(name, false)
+	if i < 0 || gearNames[h.Gear[i].ID] == "" {
+		return "", "", errNotOwned
+	}
+	g := h.Gear[i]
+	h.Gear = slices.Delete(h.Gear, i, i+1)
+	return g.Name, g.ID, nil
+}
+
+// equip takes a weapon in hand, or puts armor on or off. Drawing a weapon is part
+// of an attack, so it is free; a shield takes an action, and armor takes minutes.
+func (g *Party) equip(s *Seat, name string) error {
+	h := s.Hero
+	i := h.gear(name, true)
+	if i < 0 {
+		return errNotOwned
+	}
+	piece, kit := h.Gear[i], s.Sheet().Kit[i]
+	if kit.Off != "" && !piece.On {
+		return bad("%s", kit.Off)
+	}
+	if _, ok := rules.Weapons[piece.ID]; ok {
+		h.Gear = slices.Insert(slices.Delete(h.Gear, i, i+1), 0, piece)
+		return nil
+	}
+	shield := piece.ID == "shield"
+	if g.Combat != nil {
+		t := g.Combat.Turn
+		if !shield {
+			return bad("Changing armor takes minutes. Do it after the fight.")
+		}
+		if t.Action == 0 {
+			return bad("You have used your action.")
+		}
+		t.Action, t.Attacks = 0, 0
+		if piece.On {
+			g.event("", "%s puts the shield away.", "%s nyimpen perisainya.", h.Name)
+		} else {
+			g.event("", "%s raises a shield.", "%s ngangkat perisai.", h.Name)
+		}
+	}
+	for j := range h.Gear { // one suit of armor and one shield at a time
+		if (h.Gear[j].ID == "shield") == shield {
+			h.Gear[j].On = false
+		}
+	}
+	h.Gear[i].On = !piece.On
+	if !shield {
+		s.Effects.drop("magearmor")
+	}
+	return nil
+}
+
+// give hands something to a friend who is here. In a fight they must stand next to each
+// other; the first time each turn is free, and after that it takes an action.
+func (g *Party) give(s *Seat, act Action) error {
+	x, err := g.Seat(act.Target)
+	if err != nil || x == s || x.Dead {
+		return bad("That friend is not here with you.")
+	}
+	if err := g.touches(s, x, 1); err != nil {
+		return err
+	}
+	from, to := s.Hero, x.Hero
+	if g.Combat != nil && g.Combat.Turn.Handed && g.Combat.Turn.Action == 0 {
+		return bad("You have used your action.")
+	}
+	name := act.Item
+	switch act.Kind {
+	case "gold":
+		if act.Amount < 1 || act.Amount > from.Gold {
+			return bad("You do not have that much gold.")
+		}
+		from.Gold -= act.Amount
+		to.Gold += act.Amount
+	case "potion":
+		if from.Potions <= 0 {
+			return bad("No healing potions left.")
+		}
+		from.Potions--
+		to.Potions++
+		name = "Healing potion"
+	default:
+		if to.full() {
+			return bad("Their pack is full.")
+		}
+		if i := from.gear(name, false); g.Combat != nil && from.item(name) < 0 && i >= 0 && from.Gear[i].On {
+			return bad("Take it off first.")
+		}
+		var id string
+		if name, id, err = from.remove(name); err != nil {
+			return err
+		}
+		to.receive(name, id)
+	}
+	if g.Combat != nil {
+		if t := g.Combat.Turn; t.Handed {
+			t.Action, t.Attacks = 0, 0
+		} else {
+			t.Handed = true
+		}
+	}
+	if act.Kind == "gold" {
+		g.event("good", "%s gives %d gold to %s.", "%s ngasih %d emas ke %s.", from.Name, act.Amount, to.Name)
+	} else {
+		g.log(Entry{T: "event", Tone: "good", Fresh: true, With: name, Text: g.tr("%s gives %s to %s.", "%s ngasih %s ke %s.", from.Name, name, to.Name)})
+	}
+	return nil
+}
+
+// using checks the skill or the thing a player picked for what they do, and tells the narrator how to treat it.
+func (g *Party) using(s *Seat, act Action) (with, how string, err error) {
+	switch {
+	case act.Skill != "":
+		skill, ok := rules.Skills[act.Skill]
+		if !ok {
+			return "", "", bad("Unknown action.")
+		}
+		with = skill[0]
+		how = fmt.Sprintf("They chose to use the skill %s for this. Call ability_check for them with the skill %q before you narrate, unless it cannot fail or cannot work at all.\n", with, act.Skill)
+	case act.Item != "":
+		h := s.Hero
+		if i := h.item(act.Item); i >= 0 {
+			with = h.Items[i]
+		} else if i := h.gear(act.Item, true); i >= 0 {
+			with = h.Gear[i].Name
+		} else {
+			return "", "", errNotOwned
+		}
+		how = fmt.Sprintf("They are using %q, which is in their pack. If it is gone afterwards, call take_item.\n", noTags.Replace(with))
+	default:
+		return "", "", nil
+	}
+	if act.Text == "" {
+		how += "They did not say what for, so choose what fits the scene best.\n"
+	}
+	if g.Combat != nil && g.Combat.Turn.Action == 0 {
+		return "", "", bad("You have used your action.")
+	}
+	return with, how, nil
+}

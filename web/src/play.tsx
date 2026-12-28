@@ -4,7 +4,7 @@ import type { Action, Entry, Game, Seat } from './api';
 import { Backdrop, D20Art, Icon, MapView, Portrait, Standing } from './art';
 import { Board, Moves, OrderLine, OrderList, Pips, useFight } from './fight';
 import { Bag, Party, Skills, Spells, hpOf, left, type Act } from './menus';
-import { SPELLS, signed } from './rules';
+import { SKILLS, SPELLS, signed } from './rules';
 import { Away, DayBar, Groups, TripCard, Waiting, clock } from './split';
 import { t } from './text';
 import { Button, askText, confirm, fail, go, keep, menu, pickLook, spellText, toast, type Choice } from './ui';
@@ -20,8 +20,8 @@ const outcome = (e: Roll) => !e.attack ? (e.ok ? t`Success` : t`Failure`) : !e.o
 
 function LogEntry({ e, fresh }: { e: Entry; fresh: boolean }) {
   if (e.t === 'narration') return <p class="n">{e.text}</p>;
-  if (e.t === 'say') return <p class="s"><b>{e.who}</b>{e.text}</p>;
-  if (e.t !== 'roll') return <p class={`e ${e.t === 'error' ? 'bad' : e.tone || ''}`}>{t(e.text)}</p>;
+  if (e.t === 'say') return <p class="s"><b>{e.who}</b>{e.with && <i>{t(e.with)}{e.text && ': '}</i>}{e.text}</p>;
+  if (e.t !== 'roll') return <p class={`e ${e.t === 'error' ? 'bad' : e.tone || ''}`}>{e.with ? e.text.replace(e.with, () => t(e.with!)) : t(e.text)}</p>;
   return <div class={`r ${e.ok ? '' : 'no'} ${e.crit ? 'crit' : ''} ${fresh ? 'new' : ''}`}><div class="die"><D20Art /><b>{e.pick}</b></div>
     <div><strong>{e.who}: {t(e.label)}</strong><small>{e.why}{e.rolls.length > 1 && ` (${e.adv > 0 ? t`advantage` : t`disadvantage`}: ${e.rolls.join(', ')})`}</small>{e.pick} {signed(e.bonus)} = <b>{e.total}</b> {!e.attack && t`against ${e.dc}`} <em>{outcome(e)}</em></div></div>;
 }
@@ -106,6 +106,21 @@ export function Play({ code, user }: { code: string; user: api.User }) {
     const text = SPELLS[id].kind === 'ward' ? '' : await askText(t`Cast ${SPELLS[id].name}`, t`What for?`, t`Cast`);
     if (text !== null) { setTab('story'); await send({ type: 'cast', spell: id, text }); }
   };
+  const ready = playing && !g.busy && me.hp > 0 && (!g.combat || myTurn), friends = g.seats.filter(s => s !== me && !s.dead), acts = playing && free && (!g.combat || g.combat.turn!.action > 0);
+  /** Does something with a skill or a thing from the pack. The narrator tells how it goes. */
+  const use = async (a: { skill?: string; item?: string }) => {
+    if (a.skill === 'stealth' && g.combat) { setTab('story'); return send({ type: 'ability', id: 'hide' }); }
+    const text = await askText(t`Use ${t(a.skill ? SKILLS[a.skill][0] : a.item!)}`, t`What for? You can leave this empty.`, t`Do it`);
+    if (text !== null) { setTab('story'); await send({ type: 'say', ...a, text }); }
+  };
+  const give = async (a: { kind?: string; item?: string }, name: string) => {
+    const near = friends.filter(s => !g.combat || g.board?.near?.includes(s.id));
+    if (!near.length) return toast('That friend is too far away. Move closer first.');
+    const target = await menu(t`Give ${name} to whom?`, near.map(s => [s.id, s.hero.name, g.combat ? t`The first thing each turn is free, after that it takes an action` : s.player]));
+    if (!target) return;
+    const amount = a.kind === 'gold' ? await askText(t`Give gold`, t`How much? You have ${me.hero.gold}.`, t`Give`, me.hero.gold) : '0';
+    if (amount) await send({ type: 'give', ...a, target, amount: Math.trunc(+amount) });
+  };
   const copy = async () => { await navigator.clipboard?.writeText(code).catch(() => {}); toast(t`Friends can join with the code ${code}.`); };
   const options = async () => {
     const shared = g.seats.length > 1, choice = await menu(g.title, [['copy', t`Invite friends`, t`They join with code ${code}`], ['look', t`Choose a look`, t`Changes only your own screen`], ...(me.manual === undefined ? [] : [['dice', t`Dice rolls`, manual ? t`Now: you roll them yourself` : t`Now: automatic`] satisfies Choice]), ['leave', t`Leave this adventure`, shared ? t`The party goes on without you` : t`Deletes this story. Your hero is kept`]]);
@@ -137,7 +152,7 @@ export function Play({ code, user }: { code: string; user: api.User }) {
             <div class="chips">{retry}{!g.combat && <>{(!g.turn || myTurn) && g.options?.map(o => <button key={o} disabled={!free} onClick={() => say(o)}>{t(o)}</button>)}<Button disabled={g.busy} act={rest}>{t`Heal and rest`}</Button></>}{!g.combat && inspiration}</div>
             {!g.busy && turn && !myTurn ? <p class="status">{t`You can still open your pack, the map and the other pages while you wait.`}</p>
               : !mine && words}</>}</div></div>
-      {tab !== 'story' && <div class="page">{tab === 'bag' ? <Bag me={me} act={act} canDrink={playing && !g.busy && me.hp > 0 && (!g.combat || (myTurn && !!g.combat.turn!.bonus))} /> : tab === 'skills' ? <Skills me={me} /> : tab === 'spells' ? <Spells me={me} cast={cast} canCast={canCast} />
+      {tab !== 'story' && <div class="page">{tab === 'bag' ? <Bag me={me} act={act} canDrink={playing && !g.busy && me.hp > 0 && (!g.combat || (myTurn && !!g.combat.turn!.bonus))} ready={ready} use={acts ? use : undefined} give={ready && friends.length ? give : undefined} /> : tab === 'skills' ? <Skills me={me} use={acts ? use : undefined} act={ready && !g.combat ? act : undefined} /> : tab === 'spells' ? <Spells me={me} cast={cast} canCast={canCast} />
         : tab === 'map' ? <><MapView g={g} canMove={playing && !g.combat && free} chosen={road?.to} onMove={setTo} />{road && playing && !g.combat ? <TripCard g={g} me={me} road={road} sleep={() => leaveMap({ type: 'rest', kind: 'long' })} go={alone => leaveMap({ type: 'move', place: road.to, alone })} /> : <><DayBar walked={g.walked} /><p class="note">{t(g.adventure.goal)}</p></>}</> : <><h2>{t`Party`}</h2><Party g={g} turn={turn} /></>}</div>}</main>
     <nav class="menu">{tabs.map(([k, name]) => <button key={k} aria-current={k === tab ? 'page' : undefined} onClick={() => { setPeek(0); setTab(k); }}><Icon of={k} />{name}</button>)}</nav>
     {playing && <Dice g={g} me={me} />}

@@ -90,11 +90,19 @@ func (s *store) userBySession(token string) (u user, err error) {
 }
 
 func (s *store) heroes(user string) ([]*game.Hero, error) {
-	return load[game.Hero](s, "SELECT data FROM heroes WHERE user=? ORDER BY updated DESC", user)
+	list, err := load[game.Hero](s, "SELECT data FROM heroes WHERE user=? ORDER BY updated DESC", user)
+	for _, h := range list {
+		h.Outfit()
+	}
+	return list, err
 }
 
 func (s *store) hero(user, id string) (*game.Hero, error) {
-	return first[game.Hero](fail(400, "Choose a hero."), s, "SELECT data FROM heroes WHERE id=? AND user=?", id, user)
+	h, err := first[game.Hero](fail(400, "Choose a hero."), s, "SELECT data FROM heroes WHERE id=? AND user=?", id, user)
+	if err == nil {
+		h.Outfit()
+	}
+	return h, err
 }
 
 func (s *store) addHero(user string, h *game.Hero) error {

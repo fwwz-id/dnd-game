@@ -3,7 +3,7 @@ import { Fragment } from 'preact';
 import { useState } from 'preact/hooks';
 import type { Action, Game, Seat } from './api';
 import { ItemArt, Portrait } from './art';
-import { SKILLS, SKILL_KEYS, SPELLS, signed } from './rules';
+import { ARMOR, SKILLS, SKILL_KEYS, SPELLS, WEAPONS, signed, type Kit, type Sheet } from './rules';
 import { SKILL_HELP, help, t } from './text';
 import { Button, Term, spellText, states, toHit } from './ui';
 
@@ -12,22 +12,38 @@ export const left = (n: number) => t`${n} left`;
 export const hpOf = (s: Seat) => t`${s.hp} of ${s.sheet.hpMax} HP`;
 export const Bar = ({ hp, max, hero }: { hp: number; max: number; hero?: boolean }) => <div class={`hp ${hero ? 'h' : ''} ${hp / max < 0.35 ? 'low' : ''}`}><i style={{ width: `${Math.max(0, Math.min(100, 100 * hp / max))}%` }} /></div>;
 
-export function Bag({ me, act, canDrink }: { me: Seat; act: Act; canDrink: boolean }) {
-  const { sheet: s, hero: h } = me, weapons = s.attacks.filter(a => a.id !== 'unarmed'), count: Record<string, number> = {};
-  for (const i of h.items) count[i] = (count[i] || 0) + 1;
-  const things = [...weapons.map(a => ({ name: a.name, note: toHit(a), worn: true, n: 0 })), { name: s.armorName, note: t`Armor class ${s.ac}. Foes need that much to hit you.`, worn: true, n: 0 },
-    ...(h.potions ? [{ name: 'Healing potion', note: t`Gives back 2d4+2 hit points. Costs a bonus action in a fight.`, worn: false, n: h.potions }] : []), { name: 'Gold', note: t`Earned on adventures.`, worn: false, n: h.gold },
-    ...Object.entries(count).map(([name, n]) => ({ name, note: t`Tell the narrator when you want to use it.`, worn: false, n: n > 1 ? n : 0 }))];
-  const [name, pick] = useState(h.potions ? 'Healing potion' : things[0].name), one = things.find(x => x.name === name) || things[0];
-  return <><h2>{t`${h.name}’s pack`}</h2><div class="worn"><Portrait hero={h} size={84} /><div><small>{t`In use`}</small>{things.filter(x => x.worn).map(x => <p key={x.name}>{t(x.name)}</p>)}</div></div>
-    <div class="grid">{things.map(x => <button key={x.name} class="slot" aria-pressed={x === one} onClick={() => pick(x.name)}><ItemArt name={x.name} />{(x.n > 0 || x.name === 'Gold') && <em>{x.n}</em>}{x.worn && <i>✓</i>}<span>{t(x.name)}</span></button>)}</div>
-    <div class="detail"><b>{t(one.name)}</b><p>{one.note}</p>{one.name === 'Healing potion' && <Button class="btn" disabled={!canDrink} act={() => act({ type: 'potion' })}>{t`Drink or give`}</Button>}</div></>;
+type Thing = { name: string; kind: 'gear' | 'potion' | 'gold' | 'item'; note: string; n: number; kit?: Kit };
+/** What a piece of gear does, in words and numbers. */
+function gearNote(k: Kit, s: Sheet) {
+  const attack = s.attacks.find(a => a.id === k.id), a = ARMOR[k.id];
+  const does = attack ? toHit(attack) + (WEAPONS[k.id].two ? `. ${t`Needs both hands`}` : '') : !a ? '' : a.kind === 'shield' ? t`+2 armor class, but it takes up one hand` : a.maxDex === 0 ? t`Armor class ${a.base!}` : t`Armor class ${a.base!}, and your Dexterity adds to it`;
+  return [does && does + '.', k.off && t(k.off), k.note && t(k.note)].filter(Boolean).join(' ');
 }
 
-export function Skills({ me }: { me: Seat }) {
+/** `use` tells the narrator, `give` asks for whom. Both are missing while they are not possible. */
+export function Bag({ me, act, canDrink, ready, use, give }: { me: Seat; act: Act; canDrink: boolean; /** The hero can handle things now. */ ready: boolean; use?: (a: { item: string }) => Promise<unknown>; give?: (a: { kind?: string; item?: string }, name: string) => Promise<unknown> }) {
+  const { sheet: s, hero: h } = me, things: Thing[] = [];
+  const add = (x: Thing) => { const same = things.find(y => y.name === x.name && y.kind === x.kind); if (!same) things.push(x); else { same.n++; if (x.kit?.on) same.kit = x.kit; } };
+  for (const k of s.kit) add({ name: k.name, kind: 'gear', note: gearNote(k, s), n: 1, kit: k });
+  if (h.potions) add({ name: 'Healing potion', kind: 'potion', note: t`Gives back 2d4+2 hit points. Costs a bonus action in a fight.`, n: h.potions });
+  add({ name: 'Gold', kind: 'gold', note: t`Earned on adventures.`, n: h.gold });
+  for (const i of h.items) add({ name: i, kind: 'item', note: '', n: 1 });
+  const id = (x: Thing) => x.kind + x.name, [open, pick] = useState(h.potions ? 'potionHealing potion' : id(things[0])), one = things.find(x => id(x) === open) || things[0], k = one.kit;
+  const wear = k && !!ARMOR[k.id], equip = k && (wear ? k.on || !k.off : !k.on && !k.off);
+  return <><h2>{t`${h.name}’s pack`}</h2><div class="worn"><Portrait hero={h} size={84} /><div><small>{t`In use`}</small>{things.filter(x => x.kit?.on).map(x => <p key={x.name}>{t(x.name)}</p>)}<p>{t`Armor class ${s.ac}`}</p></div></div>
+    <div class="grid">{things.map(x => <button key={id(x)} class="slot" aria-pressed={x === one} onClick={() => pick(id(x))}><ItemArt name={x.kit ? (WEAPONS[x.kit.id] || ARMOR[x.kit.id]).name : x.name} />{(x.n > 1 || x.kind === 'potion' || x.kind === 'gold') && <em>{x.n}</em>}{x.kit?.on && <i>✓</i>}<span>{t(x.name)}</span></button>)}</div>
+    <div class="detail"><b>{t(one.name)}</b>{one.note && <p>{one.note}</p>}<div class="row">
+      {one.kind === 'potion' && <Button class="btn" disabled={!canDrink} act={() => act({ type: 'potion' })}>{t`Drink, or feed it to a friend`}</Button>}
+      {equip && <Button class="btn" disabled={!ready} act={() => act({ type: 'equip', item: one.name })}>{!wear ? t`Hold this` : k.on ? t`Take off` : t`Put on`}</Button>}
+      {one.kind === 'item' && <Button class="btn" disabled={!use} act={() => use!({ item: one.name })}>{t`Use it`}</Button>}
+      {k?.id !== 'unarmed' && !(one.kind === 'gold' && !h.gold) && <Button class="btn plain" disabled={!give} act={() => give!(one.kind === 'potion' || one.kind === 'gold' ? { kind: one.kind } : { item: one.name }, t(one.name))}>{t`Give to a friend`}</Button>}</div></div></>;
+}
+
+export function Skills({ me, use, act }: { me: Seat; use?: (a: { skill: string }) => Promise<unknown>; /** Only between fights, which have their own buttons for powers. */ act?: Act }) {
   const s = me.sheet, keys = [...SKILL_KEYS].sort((a, b) => s.skills[b] - s.skills[a]), [open, pick] = useState(keys[0]);
-  return <><h2>{t`${me.hero.name}’s skills`}</h2><p class="note">{t`The narrator picks the skill that fits what you do. The number is added to your d20.`}</p>
-    <div class="lines">{keys.map(k => <button key={k} aria-pressed={k === open} onClick={() => pick(k)}><span><Term name={SKILLS[k][0]} />{s.trained.includes(k) && <small>{t`Trained`}</small>}{k === open && <small>{help(SKILL_HELP[k])}</small>}</span><strong>{signed(s.skills[k])}</strong></button>)}</div></>;
+  return <>{act && me.abilities.length > 0 && <><h2>{t`Powers`}</h2><div class="arms">{me.abilities.map(a => <Button key={a.id} class={a.left ? '' : 'off'} disabled={!a.left} act={() => act({ type: 'ability', id: a.id })}><b>{t(a.name)}</b><small>{t(a.note)}. {left(a.left)}</small></Button>)}</div></>}
+    <h2>{t`${me.hero.name}’s skills`}</h2><p class="note">{t`Pick a skill to use it, or just say what you do and the narrator picks one. The number is added to your d20.`}</p>
+    <div class="lines">{keys.map(k => <Fragment key={k}><button aria-pressed={k === open} onClick={() => pick(k)}><span><Term name={SKILLS[k][0]} />{s.trained.includes(k) && <small>{t`Trained`}</small>}{k === open && <small>{help(SKILL_HELP[k])}</small>}</span><strong>{signed(s.skills[k])}</strong></button>{k === open && <Button class="btn" disabled={!use} act={() => use!({ skill: k })}>{t`Use ${t(SKILLS[k][0])}`}</Button>}</Fragment>)}</div></>;
 }
 
 /** Fights have their own buttons for spells, so here a spell is cast only between fights. */
