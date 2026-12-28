@@ -77,6 +77,8 @@ export async function pickLook() {
   if (chosen) { setStyle(chosen); keep.set('look', style); refresh(); }
 }
 export const LookSwitch = () => <button type="button" class="link" onClick={pickLook}>{t`Look: ${t(STYLES[style])}`}</button>;
+type OptProps = { on: boolean; title: ComponentChildren; text: string; art?: ComponentChildren; disabled?: boolean; pick: () => void };
+export const Opt = ({ on, title, text, art, disabled, pick }: OptProps) => <button class={`opt ${art ? '' : 'text'}`} aria-pressed={on} disabled={disabled} onClick={pick}>{art}<span><strong>{title}</strong><small>{text}</small></span></button>;
 /** An Indonesian name with the D&D word beside it, so players learn both. */
 export const Term = ({ name }: { name: string }) => <>{t(name)}{t(name) === name ? '' : <> <i lang="en">{name}</i></>}</>;
 export const Feature = ({ name }: { name: string }) => <li><b>{t(name)}</b>{FEATURE_HELP[name] ? `: ${help(FEATURE_HELP[name])}` : ''}</li>;

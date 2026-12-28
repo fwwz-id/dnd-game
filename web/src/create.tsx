@@ -4,7 +4,7 @@ import * as api from './api';
 import { Portrait } from './art';
 import { ABILITIES, ABILITY_KEYS, BACKGROUNDS, CLASSES, POINT_BUDGET, POINT_COST, SKILLS, SKILL_KEYS, SPECIES, SPELLS, STANDARD_ARRAY, WEAPONS, granted, mod, signed, skillPicks, spellsFor, suggest, type Ability, type Draft, type Sheet } from './rules';
 import { ABILITY_HELP, CLASS_HELP, SKILL_HELP, help, t } from './text';
-import { Button, Feature, Glossary, Term, go, keep, picked, spellText, toast, who } from './ui';
+import { Button, Feature, Glossary, Opt, Term, go, keep, picked, spellText, toast, who } from './ui';
 
 const LAST = 6;
 /** Fills in good choices for whatever race, class and background are set. */
@@ -19,7 +19,7 @@ function problem(d: Draft, step: number) {
   const c = CLASSES[d.cls];
   if (step === 3 && spent(d) > POINT_BUDGET && d.method === 'points') return t`Too many points spent.`;
   if (step === 4 && d.skills.length !== picks(d)) return t`Choose ${picks(d) - d.skills.length} more.`;
-  if (step === 5 && (d.cantrips.length !== (c.cantrips || 0) || d.spells.length !== (c.spells || 0))) return t`Finish choosing your magic.`;
+  if (step === 5 && (d.cantrips.length !== (c.cantrips || 0) || d.spells.length !== (c.prepared?.[1] || 0))) return t`Finish choosing your magic.`;
   if (step === LAST && !d.name.trim()) return t`Your hero needs a name.`;
   return '';
 }
@@ -47,8 +47,6 @@ function withScore(d: Draft, k: Ability, by: 1 | -1): Draft {
 
 type Set = (next: Draft) => void;
 type StepProps = { d: Draft; set: Set };
-type OptProps = { on: boolean; title: ComponentChildren; text: string; art?: ComponentChildren; disabled?: boolean; pick: () => void };
-const Opt = ({ on, title, text, art, disabled, pick }: OptProps) => <button class={`opt ${art ? '' : 'text'}`} aria-pressed={on} disabled={disabled} onClick={pick}>{art}<span><strong>{title}</strong><small>{text}</small></span></button>;
 /** One choice from a list. The chosen card opens in place, so its details are never a long scroll away. */
 const PickOne = ({ all, chosen, text, art, pick, children }: { all: Record<string, { name: string }>; chosen: string; text: (k: string) => string; art?: (k: string) => ComponentChildren; pick: (k: string) => void; children: ComponentChildren }) => <div class="opts">
   {Object.entries(all).map(([k, v]) => [<Opt key={k} on={k === chosen} title={t(v.name)} text={text(k)} art={art?.(k)} pick={() => pick(k)} />, k === chosen && <div key="more" class="more">{children}</div>])}</div>;
@@ -96,10 +94,10 @@ function Skills({ d, set }: StepProps) {
     <div class="opts">{SKILL_KEYS.filter(k => !b.skills.includes(k) && (c.skills.includes(k) || (p.extra && p.extraFrom.includes(k)))).map(k => <Opt key={k} on={d.skills.includes(k)} title={<Term name={SKILLS[k][0]} />} text={`${help(SKILL_HELP[k])} (${t(ABILITIES[SKILLS[k][1]])})`} disabled={!d.skills.includes(k) && !canAdd(d, k)} pick={() => set({ ...d, skills: toggle(d.skills, k) })} />)}</div></>;
 }
 function Magic({ d, set }: StepProps) {
-  const c = CLASSES[d.cls];
-  const list = (key: 'cantrips' | 'spells', level: number, title: string, note: string) => { const max = c[key]; return max ? <><h2>{title}</h2><p class="note">{note} {t`${max - d[key].length} left to choose. Tap a chosen one to remove it.`}</p><div class="opts">{spellsFor(d.cls, level).map(i => <Opt key={i} on={d[key].includes(i)} title={SPELLS[i].name} text={granted(d).includes(i) ? t`You already get this one from your race or background.` : spellText(SPELLS[i])} disabled={!d[key].includes(i) && d[key].length >= max} pick={() => set({ ...d, [key]: toggle(d[key], i) })} />)}</div></> : null; };
-  if (!c.cantrips && !c.spells) return <><h2>{t`No spells to choose`}</h2><p>{t`A ${c.name} relies on skill and steel.`}</p></>;
-  return <><Glossary />{list('cantrips', 0, t`Choose ${c.cantrips || 0} cantrips`, t`Small spells you can cast as often as you like.`)}{list('spells', 1, t`Choose ${c.spells || 0} spells`, t`Stronger spells. Each uses a spell slot. Rest to get slots back.`)}</>;
+  const c = CLASSES[d.cls], spells = c.prepared?.[1] || 0;
+  const list = (key: 'cantrips' | 'spells', level: number, max: number, title: string, note: string) => max ? <><h2>{title}</h2><p class="note">{note} {t`${max - d[key].length} left to choose. Tap a chosen one to remove it.`}</p><div class="opts">{spellsFor(d.cls, level).map(i => <Opt key={i} on={d[key].includes(i)} title={SPELLS[i].name} text={granted(d).includes(i) ? t`You already get this one from your race or background.` : spellText(SPELLS[i])} disabled={!d[key].includes(i) && d[key].length >= max} pick={() => set({ ...d, [key]: toggle(d[key], i) })} />)}</div></> : null;
+  if (!c.cantrips && !spells) return <><h2>{t`No spells to choose`}</h2><p>{t`A ${c.name} relies on skill and steel.`}</p></>;
+  return <><Glossary />{list('cantrips', 0, c.cantrips || 0, t`Choose ${c.cantrips || 0} cantrips`, t`Small spells you can cast as often as you like.`)}{list('spells', 1, spells, t`Choose ${spells} spells`, t`Stronger spells. Each uses a spell slot. Rest to get slots back.`)}</>;
 }
 const Name = ({ d, set }: StepProps) => <><h2>{t`Who are they?`}</h2><br /><div class="writer">
   <label><span>{t`Name`}</span><input type="text" name="hero" maxLength={30} autocomplete="off" value={d.name} onInput={e => set({ ...d, name: e.currentTarget.value })} /></label>

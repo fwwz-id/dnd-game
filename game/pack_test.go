@@ -20,6 +20,7 @@ func kit(s *Seat, name string) Kit {
 func TestChangingGear(t *testing.T) {
 	g := newGame("English", 0, hero(t, "human", "cleric", "soldier", 0), hero(t, "human", "wizard", "sage", 0))
 	s, w := g.Seats[0], g.Seats[1]
+	s.Hero.Picks = map[string][]string{"order": {"thaumaturge"}}
 	equip := func(x *Seat, name string) {
 		t.Helper()
 		if _, _, err := g.heroAct(x, Action{Type: "equip", Item: name}); err != nil {
@@ -79,7 +80,7 @@ func TestHeavyThings(t *testing.T) {
 
 func TestMonksKeepTheirFists(t *testing.T) {
 	s := NewSeat(hero(t, "human", "monk", "soldier", 0), "p0", "P")
-	if a := s.Sheet().Attacks; a[0].ID != "unarmed" || a[1].Dmg != "1d6" {
+	if a := s.Sheet().Attacks; a[0].ID != "unarmed" || a[1].Dmg != "1d8" || a[2].Dmg != "1d6" {
 		t.Errorf("%+v", a)
 	}
 	if _, _, err := s.Hero.remove("Unarmed strike"); err == nil {

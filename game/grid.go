@@ -88,7 +88,7 @@ func (g *Party) bodies() (all []body) {
 		}
 	}
 	for _, f := range g.Combat.living() {
-		all = append(all, body{f.ID, false, at[f.ID], !f.Effects.has(helpless...), f.monster().Attack.Range, f.Effects})
+		all = append(all, body{f.ID, false, at[f.ID], !f.Effects.has(idle...), f.monster().Attack.Range, f.Effects})
 	}
 	return all
 }
@@ -169,7 +169,7 @@ type way struct {
 // foesOf is who could hit someone that walks away from them.
 func (g *Party) foesOf(hero bool) (all []body) {
 	for _, b := range g.bodies() {
-		if b.hero != hero && b.able && !slices.Contains(g.Combat.Reacted, b.id) {
+		if b.hero != hero && b.able && !b.out.has("addled") && !slices.Contains(g.Combat.Reacted, b.id) {
 			all = append(all, b)
 		}
 	}
@@ -298,6 +298,7 @@ func (g *Party) move(s *Seat, to int) error {
 	if w, ok := ways[to]; !ok || w.cost == 0 || !g.open(to) {
 		return bad("You cannot get to that square now.")
 	}
+	t.Walked = true
 	t.Steps -= g.walk(s.ID, ways, to, free, func() bool { return s.HP > 0 })
 	return nil
 }
@@ -409,8 +410,9 @@ func (g *Party) aim(s *Seat, f *Foe, a Attack) (Aim, error) {
 		return Aim{}, bad("You cannot see that foe from here.")
 	}
 	near, shot, has := n <= 1, a.Range > 1 && (a.Ranged || n > 1), f.Effects.has
-	plus := has(helpless...) || has("outlined", "restrained", "exposed", "vexed") || (has("prone") && near) || f.helped(s) ||
-		s.Effects.has("hidden") || (s.Effects.has("reckless") && a.Ability == "str") || (a.spell && s.Effects.has("sorcery"))
+	plus := has(helpless...) || has("outlined", "restrained", "exposed") || slices.ContainsFunc(f.Effects, func(e Effect) bool { return e.ID == "vexed" && e.Src == s.ID }) ||
+		(a.pack && g.beside(to, s)) || (has("prone") && near) || f.helped(s) ||
+		s.Effects.has("hidden", "steady") || (s.Effects.has("reckless") && a.Ability == "str") || (a.spell && s.Effects.has("sorcery"))
 	minus := a.unwieldy || s.Effects.has("poisoned", "restrained") || (has("prone") && !near) || n > a.Range || (shot && g.pressed(true, from))
 	out := Aim{Need: clamp(f.monster().AC+cover-a.Hit, 2, 20), Cover: cover}
 	if plus && !minus {
@@ -450,6 +452,31 @@ func (g *Party) target(s *Seat, id string, a Attack) (*Foe, error) {
 		return nil, bad("No foe is in reach. Move closer first.")
 	}
 	return first, nil
+}
+
+// nearest is the chosen foe when it is in reach, or else the first one that is.
+func (g *Party) nearest(s *Seat, id string, a Attack) (*Foe, error) {
+	if f, err := g.target(s, id, a); err == nil {
+		return f, nil
+	}
+	return g.target(s, "", a)
+}
+
+// push moves a foe straight away from a square, as far as there is room.
+func (g *Party) push(f *Foe, from, squares int) {
+	at := g.Combat.Spots
+	dx, dy := cmp.Compare(at[f.ID]%cols, from%cols), cmp.Compare(at[f.ID]/cols, from/cols)
+	was := at[f.ID]
+	for range squares {
+		sq, ok := beyond(at[f.ID], dx, dy)
+		if !ok || !g.open(sq) {
+			break
+		}
+		at[f.ID] = sq
+	}
+	if at[f.ID] != was {
+		g.event("", "%s is pushed back.", "%s kedorong mundur.", f.Name)
+	}
 }
 
 /* ---------- areas ---------- */
@@ -621,6 +648,25 @@ func (g *Party) chase(f *Foe, steps int) (map[int]way, int) {
 func (g *Party) foeTurn(f *Foe) {
 	m, solo, at := f.monster(), len(g.Seats) == 1, g.Combat.Spots
 	g.Combat.Reacted = slices.DeleteFunc(g.Combat.Reacted, func(id string) bool { return id == f.ID })
+	f.Effects.drop("addled")
+	if f.Effects.has("turned") {
+		g.event("", "%s backs away in fear.", "%s mundur ketakutan.", f.Name)
+		ways, to, far := g.ways(f.ID, m.Speed/5, m.Nimble), at[f.ID], -1
+		for sq := range cols * rows {
+			if _, ok := ways[sq]; !ok || sq != at[f.ID] && !g.open(sq) {
+				continue
+			}
+			n := 99
+			for _, s := range g.standing() {
+				n = min(n, apart(sq, at[s.ID]))
+			}
+			if n > far {
+				to, far = sq, n
+			}
+		}
+		g.walk(f.ID, ways, to, true, f.alive) // a hit would end the fear, so nobody strikes after them
+		return
+	}
 	if f.Effects.has(helpless...) {
 		g.event("", "%s cannot act.", "%s nggak bisa ngapa-ngapain.", f.Name)
 		f.Effects = slices.DeleteFunc(f.Effects, func(e Effect) bool {
@@ -641,8 +687,11 @@ func (g *Party) foeTurn(f *Foe) {
 		f.Effects.drop("prone") // getting up takes half of its steps
 		steps /= 2
 	}
+	if f.Effects.has("slowed") {
+		steps = max(0, steps-2)
+	}
 	defer func() {
-		f.Effects.drop("prone", "poisoned")
+		f.Effects.drop("prone", "poisoned", "slowed")
 		if i := slices.IndexFunc(f.Effects, func(e Effect) bool { return e.ID == "restrained" }); i >= 0 && f.save("str", cmp.Or(f.Effects[i].DC, 10)) {
 			f.Effects.drop("restrained")
 		}
@@ -731,18 +780,40 @@ func (g *Party) foeStrike(f *Foe, s *Seat, a Blow) {
 	ac, n := s.Sheet().AC+cover, apart(from, to)
 	pack := f.monster().Pack && slices.ContainsFunc(g.bodies(), func(b body) bool { return !b.hero && b.able && b.id != f.ID && apart(b.at, to) <= 1 })
 	r := d20(a.Hit, pack || s.Effects.has("reckless", "restrained") || s.Effects.has(helpless...),
-		s.Effects.has("dodge", "hidden") || f.Effects.has("restrained", "poisoned", "prone", "sapped") || n > a.Range || (a.Long > a.Range && g.pressed(false, from)), false)
+		s.Effects.has("dodge", "hidden", "blur") || (s.Effects.has("evilward") && f.monster().Unnatural) || f.Effects.has("restrained", "poisoned", "prone", "sapped") || n > a.Range || (a.Long > a.Range && g.pressed(false, from)), false)
 	f.Effects.drop("sapped")
 	far := ""
 	if a.Long > a.Range {
 		far = g.tr(" from a distance", " dari jauh")
 	}
 	crit := r.Pick == 20
+	if b := g.heckler(); b != nil && !crit && r.Pick != 1 && r.Total >= ac && r.Total < ac+3 {
+		b.Uses["inspire"]--
+		g.Combat.Reacted = append(g.Combat.Reacted, b.ID)
+		n := d(6)
+		r.Total -= n
+		g.event("", "%s mocks %s, who loses focus (−%d).", "%s ngeledek %s sampai buyar konsentrasinya (−%d).", b.Hero.Name, f.Name, n)
+	}
 	if !crit && (r.Pick == 1 || r.Total < ac) {
 		g.event("", "%s attacks %s%s and misses (%d against AC %d).", "%s nyerang %s%s tapi meleset (%d lawan AC %d).", f.Name, s.Hero.Name, far, r.Total, ac)
 		return
 	}
-	dmg := g.hurtHero(s, roll(a.Dmg, crit), a.Type, f.Name)
+	hit := roll(a.Dmg, crit)
+	if !slices.Contains(g.Combat.Reacted, s.ID) && !s.Effects.has(helpless...) {
+		was, less := hit, hit
+		switch {
+		case s.Hero.is("monk", 3) && slices.Contains([]string{"bludgeoning", "piercing", "slashing"}, a.Type):
+			less = max(0, hit-d(10)-s.Sheet().Mods["dex"]-s.Hero.Level)
+			g.event("", "%s deflects the blow (−%d).", "%s nangkis serangannya (−%d).", s.Hero.Name, was-less)
+		case s.Hero.is("rogue", 5):
+			less /= 2
+			g.event("", "%s dodges most of the blow (−%d).", "%s ngelak dari sebagian besar serangan (−%d).", s.Hero.Name, was-less)
+		}
+		if hit = less; less < was {
+			g.Combat.Reacted = append(g.Combat.Reacted, s.ID)
+		}
+	}
+	dmg := g.hurtHero(s, hit, a.Type, f.Name)
 	if a.Plus != "" {
 		dmg += g.hurtHero(s, roll(a.Plus, crit), a.PlusType, f.Name)
 	}
@@ -751,6 +822,16 @@ func (g *Party) foeStrike(f *Foe, s *Seat, a Blow) {
 	} else {
 		g.event("bad", "%s hits %s%s for %d damage (%d against AC %d).", "Serangan %s kena %s%s, %d damage (%d lawan AC %d).", f.Name, s.Hero.Name, far, dmg, r.Total, ac)
 	}
+}
+
+// heckler is a bard who can spoil a foe's attack with Cutting Words.
+func (g *Party) heckler() *Seat {
+	for _, s := range g.standing() {
+		if s.Hero.is("bard", 3) && s.Uses["inspire"] > 0 && !slices.Contains(g.Combat.Reacted, s.ID) && !s.Effects.has(helpless...) {
+			return s
+		}
+	}
+	return nil
 }
 
 /* ---------- what the acting player sees ---------- */
@@ -805,6 +886,12 @@ func (g *Party) board(s *Seat) *boardView {
 	}
 	if sh.Breath != "" {
 		v.Areas["breath"] = g.areas(here, true, "cone", 0)
+	}
+	if s.Effects.has("dragonbreath") {
+		v.Areas["exhale"] = g.areas(here, true, "cone", 0)
+	}
+	if s.Hero.is("druid", 3) {
+		v.Areas["land"] = g.areas(here, true, "ball", 2)
 	}
 	for _, x := range g.Seats {
 		if x != s && !x.Dead && apart(here, c.Spots[x.ID]) <= 1 {

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { Action, Area, Foe, Game, Seat } from './api';
 import { FoeArt, Ground, Icon, Portrait, Standing } from './art';
 import { COLS } from './board';
-import { Bar, left, type Act } from './menus';
+import { Bar, left, powerName, type Act } from './menus';
 import { MONSTERS, SPELLS } from './rules';
 import { t } from './text';
 import { Button, harm, spellText, states, toast } from './ui';
@@ -29,6 +29,11 @@ export function useFight(g: Game | undefined, me: Seat | undefined, act: Act, se
   const area: Area | undefined = mode.is === 'area' ? areas[mode.pick % areas.length] : undefined;
   return { g, me, c, turn: mine ? turn : null, mode, setMode, foes, aims, areas, area, target, aim, act, send, begun: begun === now, begin: () => begin(now) };
 }
+/** A hero as they look now, which can be an animal. */
+export function Shape({ s }: { s: Seat }) {
+  const form = s.effects.find(e => e.id === 'form')?.src;
+  return form ? <FoeArt kind={MONSTERS[form].kind} /> : <Standing hero={s.hero} off={s.hp <= 0} />;
+}
 type Fight = NonNullable<ReturnType<typeof useFight>>;
 
 export function Board({ f }: { f: Fight }) {
@@ -53,14 +58,14 @@ export function Board({ f }: { f: Fight }) {
     {mode.is === 'area' && c.map.flatMap((_, y) => Array.from({ length: COLS }, (_, x) => y * COLS + x)).filter(sq => !area?.cells.includes(sq) && f.areas.some(a => a.cells.includes(sq))).map(sq => <button key={sq} class="sq" style={at(sq)} aria-label={t`Aim here`} onClick={() => f.setMode({ ...mode, pick: f.areas.findIndex(a => a.cells.includes(sq)) })} />)}
     {goal && <><svg class="way" viewBox="0 0 8 10" aria-hidden="true"><path d={`M${[here, ...goal.via].map(middle).join('L')}`} /></svg><i class="sq goal" style={at(goal.at)}><b>{goal.cost}</b></i></>}
     {f.foes.map(x => <button key={x.id} class={`tok bad ${target === x || area?.hits.includes(x.id) ? 'aim' : ''} ${aims && !aims[x.id] ? 'far' : ''}`} style={{ ...at(c.spots[x.id]), zIndex: Math.floor(c.spots[x.id] / COLS) + 2 }} onClick={() => tapFoe(x.id)} aria-label={t`${x.name}, ${x.hp} of ${x.max} HP`}><u /><FoeArt kind={MONSTERS[x.type].kind} /><Bar hp={x.hp} max={x.max} />{/\d+$/.test(x.name) && <em>{x.name.match(/\d+$/)![0]}</em>}</button>)}
-    {heroes.map(s => <div key={s.id} class={`tok ok ${s.id === c.turn?.id ? 'me' : ''} ${area?.hits.includes(s.id) ? 'hurt' : ''} ${s.effects.some(e => e.id === 'hidden') ? 'far' : ''}`} style={{ ...at(c.spots[s.id]), zIndex: Math.floor(c.spots[s.id] / COLS) + 2 }}><u /><Standing hero={s.hero} off={s.hp <= 0} /><Bar hp={s.hp} max={s.sheet.hpMax} hero /></div>)}</div>;
+    {heroes.map(s => <div key={s.id} class={`tok ok ${s.id === c.turn?.id ? 'me' : ''} ${area?.hits.includes(s.id) ? 'hurt' : ''} ${s.effects.some(e => e.id === 'hidden') ? 'far' : ''}`} style={{ ...at(c.spots[s.id]), zIndex: Math.floor(c.spots[s.id] / COLS) + 2 }}><u /><Shape s={s} /><Bar hp={s.hp} max={s.sheet.hpMax} hero /></div>)}</div>;
 }
 
 const weaponMode = (a: Seat['sheet']['attacks'][0], smite = false): Mode => ({ is: 'aim', key: a.id, name: smite ? 'Divine Smite' : t(a.name), note: '', act: { type: 'attack', weapon: a.id, ...(smite && { smite }) }, roll: true, range: a.range });
 const reachOf = (n: number) => n > 1 ? t`Reach ${n} squares.` : t`Reach 1 square.`;
 
-function Card({ name, note, off, act }: { name: string; note: string; off?: string | boolean; act: () => unknown }) {
-  return <Button class={off ? 'off' : ''} act={() => off ? toast(off === true ? 'You cannot use that now.' : off) : act()}><b>{name}</b><small>{note}</small></Button>;
+function Card({ name, note, off, on, act }: { name: string; note: string; off?: string | boolean; on?: boolean; act: () => unknown }) {
+  return <Button class={off ? 'off' : on ? 'on' : ''} act={() => off ? toast(off === true ? 'You cannot use that now.' : off) : act()}><b>{name}</b><small>{note}</small></Button>;
 }
 
 /** Everything a hero can do on their turn, one question at a time. */
@@ -72,20 +77,22 @@ export function Moves({ f, say, inspiration }: { f: Fight; say: preact.Component
   const end = <Button class={turn.action || turn.steps ? 'btn plain' : 'btn'} act={() => f.send({ type: 'end' })}>{t`End turn`}</Button>;
   const fightSpells = [...s.cantrips, ...s.spells].map(id => ({ id, sp: SPELLS[id] })).filter(({ sp }) => sp.kind !== 'story');
   const basic = ['dash', 'disengage', 'dodge', 'help', 'hide'], by = Object.fromEntries(me.abilities.map(a => [a.id, a])), powers = me.abilities.filter(a => !basic.includes(a.id));
+  const has = (effect: string) => me.effects.some(e => e.id === effect), quick = by['meta:quickened']?.on;
   const cost = (a: { cost: string }) => a.cost === 'free' ? '' : a.cost === 'bonus' ? t`Bonus.` : t`Action.`;
   const why = (a: Seat['abilities'][0]) => a.left <= 0 ? 'Used up. Rest to get it back.' : a.cost === 'action' && !turn.action ? spent : a.cost === 'bonus' && !turn.bonus ? 'You have used your bonus action.' : a.off;
 
   if (mode.is === 'attack') {
-    const smite = me.hero.cls === 'paladin' && me.hero.level >= 2 && turn.bonus > 0 && me.slots.some(n => n > 0);
+    const smite = me.hero.cls === 'paladin' && me.hero.level >= 2 && turn.bonus > 0 && (me.uses.smite > 0 || me.slots.some(n => n > 0)), blade = s.attacks.find(a => !a.ranged);
     return <><div class="arms">{s.attacks.map(a => <Card key={a.id} name={t(a.name)} note={`${reachOf(a.range)} ${harm(a)}`} act={() => setMode(weaponMode(a))} />)}
-      {smite && <Card name="Divine Smite" note={t`Attack, then +2d8 on a hit`} act={() => setMode(weaponMode(s.attacks[0], true))} />}</div><div class="yes">{back}</div></>;
+      {smite && blade && <Card name="Divine Smite" note={t`Attack, then +2d8 on a hit`} act={() => setMode(weaponMode(blade, true))} />}</div><div class="yes">{back}</div></>;
   }
   if (mode.is === 'spells') return <><div class="arms">{fightSpells.map(({ id, sp }) => {
-    const off = !me.castable.includes(id) ? 'No spell slots left. Rest to get them back.' : sp.bonus && !turn.bonus ? 'You have used your bonus action.' : !sp.bonus && !turn.action ? spent : sp.level > 0 && turn.cast && !me.free[id] ? 'Only one spell slot per turn.' : '';
+    const bonus = sp.bonus || (quick && !turn.cast);
+    const off = has('rage') ? 'You are too angry to cast spells.' : has('form') ? 'Animals cannot cast spells. Return to your own shape first.' : !me.castable.includes(id) ? 'No spell slots left. Rest to get them back.' : bonus && !turn.bonus ? 'You have used your bonus action.' : !bonus && !turn.action ? spent : !bonus && turn.surged ? 'Your extra action is not for magic.' : sp.level > 0 && turn.cast && !me.free[id] ? 'Only one spell slot per turn.' : '';
     const n = squares(sp.range || 0), cast = { type: 'cast', spell: id };
-    return <Card key={id} name={sp.name} note={`${sp.bonus ? t`Bonus.` : ''} ${n && sp.range! < 150 ? reachOf(n) : ''} ${spellText(sp)}`.trim()} off={off} act={() => ['heal', 'ward'].includes(sp.kind) ? does(cast) : setMode(sp.area ? { is: 'area', key: id, name: sp.name, act: cast, pick: 0 } : { is: 'aim', key: id, name: sp.name, note: t(sp.text), act: cast, roll: sp.kind === 'attack', range: n })} />;
+    return <Card key={id} name={sp.name} note={`${bonus ? t`Bonus.` : ''} ${n && sp.range! < 150 ? reachOf(n) : ''} ${spellText(sp)}`.trim()} off={off} act={() => ['heal', 'ward'].includes(sp.kind) ? does(cast) : setMode(sp.area ? { is: 'area', key: id, name: sp.name, act: cast, pick: 0 } : { is: 'aim', key: id, name: sp.name, note: t(sp.text), act: cast, roll: sp.kind === 'attack', range: n })} />;
   })}</div><div class="yes">{back}</div></>;
-  if (mode.is === 'powers') return <><div class="arms">{inspiration}{powers.map(a => <Card key={a.id} name={t(a.name)} note={`${cost(a)} ${t(a.note)}`.trim()} off={why(a)} act={() => a.id === 'breath' ? setMode({ is: 'area', key: 'breath', name: t(a.name), act: { type: 'ability', id: a.id }, pick: 0 }) : does({ type: 'ability', id: a.id })} />)}</div><div class="yes">{back}</div></>;
+  if (mode.is === 'powers') return <><div class="arms">{inspiration}{powers.map(a => <Card key={a.id} name={powerName(a)} note={`${cost(a)} ${t(a.note)}`.trim()} on={a.on} off={why(a)} act={() => board.areas[a.id] !== undefined ? setMode({ is: 'area', key: a.id, name: t(a.name), act: { type: 'ability', id: a.id }, pick: 0 }) : does({ type: 'ability', id: a.id, ...(target && { target: target.id }) })} />)}</div><div class="yes">{back}</div></>;
   if (mode.is === 'words') return <>{say}<div class="yes">{back}</div></>;
 
   if (mode.is === 'aim') {
@@ -94,7 +101,7 @@ export function Moves({ f, say, inspiration }: { f: Fight; say: preact.Component
       <div class="yes">{a && <Button class="btn" act={() => does({ ...mode.act, target: target!.id }, f.send)}>{mode.act.type === 'attack' ? t`Attack ${target!.name}` : t`Cast on ${target!.name}`}</Button>}{back}</div></>;
   }
   if (mode.is === 'area') {
-    const foes = f.foes.filter(x => area?.hits.includes(x.id)), friends = SPELLS[mode.key]?.kind === 'control' ? [] : g.seats.filter(x => x.hp > 0 && area?.hits.includes(x.id));
+    const foes = f.foes.filter(x => area?.hits.includes(x.id)), friends = mode.key === 'land' || SPELLS[mode.key]?.kind === 'control' ? [] : g.seats.filter(x => x.hp > 0 && area?.hits.includes(x.id));
     return <><p class="tip8"><b>{mode.name}.</b> {area ? t`Hits ${names(foes.map(x => x.name))}.` : t`No foe is in reach. Move closer first.`}</p>
       {friends.length > 0 && <p class="warn">{friends.some(x => x === me) && friends.length === 1 ? t`Careful, it hits you too!` : t`Careful, it hits ${names(friends.map(x => x.hero.name))} too!`}</p>}
       <div class="yes">{area && <Button class="btn" act={() => does({ ...mode.act, at: area.at }, f.send)}>{t`Use it`}</Button>}{f.areas.length > 1 && <button class="btn plain" onClick={() => setMode({ ...mode, pick: (mode.pick + 1) % f.areas.length })}>{t`Aim elsewhere`}</button>}{back}</div></>;
@@ -109,7 +116,7 @@ export function Moves({ f, say, inspiration }: { f: Fight; say: preact.Component
       <div class="yes">{goal && <Button class="btn" act={walk}>{t`Walk here`}</Button>}{end}</div></>}
     <div class="act8"><Do of="hit" name={t`Attack`} note={names(s.attacks.map(a => t(a.name)))} off={!strike && spent} act={() => setMode(s.attacks.length === 1 && me.hero.cls !== 'paladin' ? weaponMode(s.attacks[0]) : { is: 'attack' })} />
       {fightSpells.length > 0 && <Do of="spells" name={t`Spells`} note={t`${fightSpells.length} you can use in a fight`} act={() => setMode({ is: 'spells' })} />}
-      {(powers.length > 0 || inspiration) && <Do of="skills" name={t`Powers`} note={names(powers.slice(0, 2).map(a => t(a.name)))} act={() => setMode({ is: 'powers' })} />}
+      {(powers.length > 0 || inspiration) && <Do of="skills" name={t`Powers`} note={names(powers.slice(0, 2).map(powerName))} act={() => setMode({ is: 'powers' })} />}
       {basic.map(id => <Basic key={id} id={id} />)}
       {me.hero.potions > 0 && <Do of="potion" name={t`Potion`} note={`${t`Bonus.`} ${left(me.hero.potions)}`} off={!turn.bonus && 'You have used your bonus action.'} act={() => does({ type: 'potion' })} />}
       <Do of="words" name={t`Something else`} note={t`Say it in your own words`} act={() => setMode({ is: 'words' })} /></div></>;

@@ -19,14 +19,15 @@ import (
 var rulesJSON []byte
 
 type Lineage struct {
-	Name        string   `json:"name"`
-	Resist      []string `json:"resist"`
-	Breath      string   `json:"breath"`
-	Cantrips    []string `json:"cantrips"`
-	Giant       string   `json:"giant"`
-	Feat        string   `json:"feat"`
-	ExtraSkills int      `json:"extraSkills"`
-	Speed       int      `json:"speed"`
+	Name        string         `json:"name"`
+	Resist      []string       `json:"resist"`
+	Breath      string         `json:"breath"`
+	Cantrips    []string       `json:"cantrips"`
+	Giant       string         `json:"giant"`
+	Feat        string         `json:"feat"`
+	Later       map[int]string `json:"later"` // a spell from this level on, free once a day
+	ExtraSkills int            `json:"extraSkills"`
+	Speed       int            `json:"speed"`
 }
 
 type Species struct {
@@ -57,18 +58,19 @@ type Background struct {
 }
 
 type Weapon struct {
-	Name    string `json:"name"`
-	Dmg     string `json:"dmg"`
-	Type    string `json:"type"`
-	Finesse bool   `json:"finesse"`
-	Ranged  bool   `json:"ranged"`
-	Mastery string `json:"mastery"`
-	Martial bool   `json:"martial"` // needs more training than a simple weapon
-	Light   bool   `json:"light"`
-	Heavy   bool   `json:"heavy"`
-	Two     bool   `json:"two"`   // needs both hands
-	Range   int    `json:"range"` // for shooting or throwing
-	Long    int    `json:"long"`  // with disadvantage
+	Name      string `json:"name"`
+	Dmg       string `json:"dmg"`
+	Type      string `json:"type"`
+	Finesse   bool   `json:"finesse"`
+	Ranged    bool   `json:"ranged"`
+	Versatile string `json:"versatile"` // dice when held with both hands
+	Mastery   string `json:"mastery"`
+	Martial   bool   `json:"martial"` // needs more training than a simple weapon
+	Light     bool   `json:"light"`
+	Heavy     bool   `json:"heavy"`
+	Two       bool   `json:"two"`   // needs both hands
+	Range     int    `json:"range"` // for shooting or throwing
+	Long      int    `json:"long"`  // with disadvantage
 }
 
 type Armor struct {
@@ -81,29 +83,29 @@ type Armor struct {
 }
 
 type Class struct {
-	Name      string           `json:"name"`
-	HD        int              `json:"hd"`
-	Prime     []string         `json:"prime"`
-	Saves     []string         `json:"saves"`
-	Pick      int              `json:"pick"`
-	Skills    []string         `json:"skills"`
-	Martial   string           `json:"martial"` // the martial weapons they are trained with: all, light, or finesse, which includes light
-	Wears     []string         `json:"wears"`   // the kinds of armor they are trained with
-	Weapons   []string         `json:"weapons"` // what they start with, like armor and shield
-	Armor     string           `json:"armor"`
-	Shield    bool             `json:"shield"`
-	Items     []string         `json:"items"`
-	Gold      int              `json:"gold"`
-	Mastery   bool             `json:"mastery"`
-	Defense   bool             `json:"defense"`
-	Expertise int              `json:"expertise"`
-	Cast      string           `json:"cast"`
-	Slots     [][]int          `json:"slots"`
-	Pact      bool             `json:"pact"`
-	Cantrips  int              `json:"cantrips"`
-	Spells    int              `json:"spells"`
-	Free      map[string]int   `json:"free"`
-	Features  map[int][]string `json:"features"`
+	Name     string           `json:"name"`
+	HD       int              `json:"hd"`
+	Prime    []string         `json:"prime"`
+	Saves    []string         `json:"saves"`
+	Pick     int              `json:"pick"`
+	Skills   []string         `json:"skills"`
+	Martial  string           `json:"martial"` // the martial weapons they are trained with: all, light, or finesse, which includes light
+	Wears    []string         `json:"wears"`   // the kinds of armor they are trained with
+	Weapons  []string         `json:"weapons"` // what they start with, like armor and shield
+	Armor    string           `json:"armor"`
+	Shield   bool             `json:"shield"`
+	Items    []string         `json:"items"`
+	Gold     int              `json:"gold"`
+	Mastery  bool             `json:"mastery"`
+	Choices  []Choice         `json:"choices"`
+	Always   map[int][]string `json:"always"` // spells that come on top of the prepared ones
+	Cast     string           `json:"cast"`
+	Slots    [][]int          `json:"slots"`
+	Pact     bool             `json:"pact"`
+	Cantrips int              `json:"cantrips"`
+	Prepared []int            `json:"prepared"` // spells by level
+	Free     map[string]int   `json:"free"`
+	Features map[int][]string `json:"features"`
 }
 
 // Spell kinds: attack | save | missile | heal | ward | control | mark | story.
@@ -130,6 +132,8 @@ type Spell struct {
 	Humanoid bool     `json:"humanoid"`
 	AddMod   bool     `json:"addMod"`
 	Drain    bool     `json:"drain"`
+	Rays     int      `json:"rays"`   // attacks, and one more per higher slot
+	Ritual   bool     `json:"ritual"` // free outside fights, for ten more minutes
 	Range    int      `json:"range"`
 	Area     string   `json:"area"`
 	Size     int      `json:"size"`
@@ -164,6 +168,7 @@ type Monster struct {
 	Pack      bool     `json:"pack"`   // bites better next to a friend
 	Nimble    bool     `json:"nimble"` // slips away without a free attack
 	Humanoid  bool     `json:"humanoid"`
+	Unnatural bool     `json:"unnatural"` // undead, fiend or fey
 	Fortitude bool     `json:"fortitude"`
 	Immune    []string `json:"immune"`
 	Resist    []string `json:"resist"`
@@ -193,6 +198,7 @@ var rules struct {
 	Weapons       map[string]Weapon     `json:"WEAPONS"`
 	Armor         map[string]Armor      `json:"ARMOR"`
 	Classes       map[string]Class      `json:"CLASSES"`
+	Options       map[string]Option     `json:"OPTIONS"`
 	Spells        map[string]Spell      `json:"SPELLS"`
 	Monsters      map[string]Monster    `json:"MONSTERS"`
 }
@@ -236,27 +242,29 @@ func (e RuleError) Error() string { return string(e) }
 func bad(format string, a ...any) error { return RuleError(fmt.Sprintf(format, a...)) }
 
 type Hero struct {
-	ID         string         `json:"id"`
-	Name       string         `json:"name"`
-	Species    string         `json:"species"`
-	Lineage    string         `json:"lineage"`
-	Cls        string         `json:"cls"`
-	Background string         `json:"background"`
-	Base       map[string]int `json:"base"`
-	Bonus      map[string]int `json:"bonus"`
-	ASI        map[string]int `json:"asi"`
-	Skills     []string       `json:"skills"`
-	Cantrips   []string       `json:"cantrips"`
-	Spells     []string       `json:"spells"`
-	Look       int            `json:"look"`
-	Bio        string         `json:"bio"`
-	Level      int            `json:"level"`
-	XP         int            `json:"xp"`
-	Gold       int            `json:"gold"`
-	Potions    int            `json:"potions"`
-	Gear       []Gear         `json:"gear"`
-	Items      []string       `json:"items"`
-	Victories  int            `json:"victories"`
+	ID         string              `json:"id"`
+	Name       string              `json:"name"`
+	Species    string              `json:"species"`
+	Lineage    string              `json:"lineage"`
+	Cls        string              `json:"cls"`
+	Background string              `json:"background"`
+	Base       map[string]int      `json:"base"`
+	Bonus      map[string]int      `json:"bonus"`
+	ASI        map[string]int      `json:"asi"`
+	Skills     []string            `json:"skills"`
+	Cantrips   []string            `json:"cantrips"`
+	Spells     []string            `json:"spells"`
+	Look       int                 `json:"look"`
+	Bio        string              `json:"bio"`
+	Level      int                 `json:"level"`
+	XP         int                 `json:"xp"`
+	Gold       int                 `json:"gold"`
+	Potions    int                 `json:"potions"`
+	Gear       []Gear              `json:"gear"`
+	Items      []string            `json:"items"`
+	Victories  int                 `json:"victories"`
+	Picks      map[string][]string `json:"picks"` // by choice, see choices.go
+	Fresh      bool                `json:"fresh"` // reached a new level and has not fought since
 }
 
 func (h *Hero) lineage() Lineage { return rules.Species[h.Species].Lineages[h.Lineage] }
@@ -362,16 +370,29 @@ func BuildHero(c Hero) (*Hero, error) {
 	if !allowed(c.Cantrips, spellsFor(c.Cls, 0), cl.Cantrips) {
 		return nil, bad("Choose %d cantrips.", cl.Cantrips)
 	}
-	if !allowed(c.Spells, spellsFor(c.Cls, 1), cl.Spells) {
-		return nil, bad("Choose %d level 1 spells.", cl.Spells)
+	if n := cl.prepared(1); !allowed(c.Spells, spellsFor(c.Cls, 1), n) {
+		return nil, bad("Choose %d level 1 spells.", n)
 	}
 	h := &Hero{
 		Name: name, Species: c.Species, Lineage: c.Lineage, Cls: c.Cls, Background: c.Background, Base: base, Bonus: bonus, ASI: map[string]int{},
 		Skills: c.Skills, Cantrips: c.Cantrips, Spells: c.Spells, Look: clamp(c.Look, 0, 5), Bio: cut(c.Bio, 600),
 		Level: 1, Gold: bg.Gold + cl.Gold, Potions: 2, Items: slices.Clone(cl.Items),
 	}
+	if cl.Prepared != nil {
+		h.Picks = map[string][]string{"spells": h.Spells}
+	}
+	if cl.Cantrips > 0 {
+		h.Picks["cantrips"] = h.Cantrips
+	}
 	h.Outfit()
 	return h, nil
+}
+
+func (c *Class) prepared(level int) int {
+	if c.Prepared == nil {
+		return 0
+	}
+	return c.Prepared[level]
 }
 
 // allowed reports whether picks are n different entries of from.
@@ -400,6 +421,10 @@ type Attack struct {
 
 	spell, drain bool
 	unwieldy     bool // too heavy for this hero
+	light        bool
+	pack         bool                   // better next to a friend, as a wolf
+	potent       bool                   // still hurts a little on a miss
+	fix          func(v, sides int) int // changes the damage dice
 	rider        string
 	smite        int
 }
@@ -469,27 +494,30 @@ func union(lists ...[]string) (out []string) {
 }
 
 func NewSheet(h *Hero, effects Effects) *Sheet {
-	c, sp, ln, bg := rules.Classes[h.Cls], rules.Species[h.Species], h.lineage(), rules.Backgrounds[h.Background]
+	c, sp, ln, bg := h.class(), rules.Species[h.Species], h.lineage(), rules.Backgrounds[h.Background]
 	prof := 2 + (h.Level-1)/4
 	s := &Sheet{
 		Prof: prof, Scores: map[string]int{}, Mods: map[string]int{}, Skills: map[string]int{}, Saves: map[string]int{}, Free: map[string]int{},
-		Trained: union(bg.Skills, h.Skills), Cantrips: union(h.Cantrips, ln.Cantrips, bg.Cantrips), AttacksPerTurn: 1,
+		Trained: h.trained(), Cantrips: union(h.picks("cantrips"), ln.Cantrips, bg.Cantrips), AttacksPerTurn: 1,
 		Savage: bg.Savage || ln.Feat == "savage", Resist: union(sp.Resist, ln.Resist), Breath: ln.Breath, Giant: ln.Giant,
 	}
 	for _, k := range AbilityKeys {
 		s.Scores[k] = min(20, h.Base[k]+h.Bonus[k]+h.ASI[k])
 		s.Mods[k] = mod(s.Scores[k])
+	}
+	con, form := s.Mods["con"], effects.form()
+	if form != nil { // an animal's body, with the hero's mind and hit points
+		for i, k := range AbilityKeys[:3] {
+			s.Scores[k], s.Mods[k] = form.Abilities[i], mod(form.Abilities[i])
+		}
+	}
+	for _, k := range AbilityKeys {
 		s.Saves[k] = s.Mods[k]
 		if slices.Contains(c.Saves, k) {
 			s.Saves[k] += prof
 		}
 	}
-	// Expertise goes to the trained skills that use the class's best abilities.
-	expert := slices.Clone(s.Trained)
-	slices.SortStableFunc(expert, func(a, b string) int {
-		return cmp.Compare(slices.Index(c.Prime, rules.Skills[a][1]), slices.Index(c.Prime, rules.Skills[b][1]))
-	})
-	expert = expert[:c.Expertise]
+	expert := h.picks("expertise")
 	for k, skill := range rules.Skills {
 		s.Skills[k] = s.Mods[skill[1]]
 		switch {
@@ -501,7 +529,16 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 			s.Skills[k] += prof / 2
 		}
 	}
-	s.HPMax = c.HD + s.Mods["con"] + (h.Level-1)*max(1, c.HD/2+1+s.Mods["con"]) + sp.HPPerLevel*h.Level
+	options := h.options()
+	for _, id := range options {
+		for _, k := range rules.Options[id].Wise {
+			s.Skills[k] += max(1, s.Mods["wis"])
+		}
+	}
+	s.HPMax = c.HD + con + (h.Level-1)*max(1, c.HD/2+1+con) + sp.HPPerLevel*h.Level
+	if h.is("sorcerer", 3) {
+		s.HPMax += h.Level
+	}
 
 	armor, shield := h.worn()
 	dex := s.Mods["dex"]
@@ -512,15 +549,17 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 		if armor.MaxDex != nil {
 			s.AC = armor.Base + min(dex, *armor.MaxDex)
 		}
-		if c.Defense {
+		if slices.Contains(options, "defense") {
 			s.AC++
 		}
 	case h.Cls == "barbarian":
 		s.AC += s.Mods["con"]
-	case h.Cls == "monk":
+	case h.Cls == "monk" && !shield:
 		s.AC += s.Mods["wis"]
+	case h.is("sorcerer", 3):
+		s.AC += s.Mods["cha"]
 	}
-	if armor == nil && effects.has("magearmor") {
+	if armor == nil && effects.has("magearmor") || slices.Contains(options, "shadows") {
 		s.AC = max(s.AC, 13+dex)
 	}
 	if shield {
@@ -529,7 +568,14 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	if effects.has("faith") {
 		s.AC += 2
 	}
-	s.outfit(h, shield)
+	s.outfit(h, options, shield)
+	if effects.has("sacred") {
+		for i := range s.Attacks {
+			if !s.Attacks[i].Ranged {
+				s.Attacks[i].Hit += max(1, s.Mods["cha"])
+			}
+		}
+	}
 
 	cast := cmp.Or(c.Cast, bg.CastWith)
 	if cast == "" && ln.Cantrips != nil {
@@ -542,7 +588,20 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	}
 	maps.Copy(s.Free, bg.Free)
 	maps.Copy(s.Free, c.Free)
-	s.Spells = union(h.Spells, slices.Sorted(maps.Keys(s.Free)))
+	s.Spells = h.picks("spells")
+	for _, id := range h.given() {
+		if rules.Spells[id].Level == 0 {
+			s.Cantrips = union(s.Cantrips, []string{id})
+		} else {
+			s.Spells = union(s.Spells, []string{id})
+		}
+	}
+	for l, id := range ln.Later {
+		if h.Level >= l {
+			s.Free[id]++
+		}
+	}
+	s.Spells = union(s.Spells, slices.Sorted(maps.Keys(s.Free)))
 	if c.Slots != nil {
 		s.Slots = slices.Clone(c.Slots[h.Level])
 	}
@@ -554,7 +613,7 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 		s.Features = append(s.Features, c.Features[l]...)
 	}
 	s.Speed = cmp.Or(ln.Speed, sp.Speed, 30) / 5
-	if slices.Contains(s.Features, "Unarmored Movement") || slices.Contains(s.Features, "Fast Movement") {
+	if slices.Contains(s.Features, "Unarmored Movement") && armor == nil && !shield || slices.Contains(s.Features, "Fast Movement") {
 		s.Speed += 2
 	}
 	if armor != nil && s.Scores["str"] < armor.Str {
@@ -562,6 +621,15 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	}
 	if slices.Contains(s.Features, "Extra Attack") {
 		s.AttacksPerTurn = 2
+	}
+	if form != nil {
+		a := form.Attack
+		s.fist = Attack{ID: "form", Name: a.Name, Hit: a.Hit, Dmg: a.Dmg, Ability: "str", Type: a.Type, Mastery: "", Range: 1, Long: 1, pack: form.Pack}
+		s.AC, s.Speed, s.Attacks, s.AttacksPerTurn = form.AC, form.Speed/5, []Attack{s.fist}, 1
+		s.Cantrips, s.Spells, s.Breath = nil, nil, ""
+	}
+	if effects.has("longstrider") {
+		s.Speed += 2
 	}
 	return s
 }
@@ -576,7 +644,10 @@ func (h *Hero) gainXP(xp int) (news []levelUp) {
 	c := rules.Classes[h.Cls]
 	h.XP += max(0, xp)
 	for h.Level < rules.MaxLevel && h.XP >= rules.XPFor[h.Level+1] {
+		knew := h.magic()
 		h.Level++
+		h.Fresh = true
+		h.learn()
 		got := slices.Clone(c.Features[h.Level])
 		if h.Level == 4 {
 			scores, k := NewSheet(h, nil).Scores, c.Prime[1]
@@ -586,9 +657,8 @@ func (h *Hero) gainXP(xp int) (news []levelUp) {
 			h.ASI = map[string]int{k: 2}
 			got = append(got, "+2 "+rules.Abilities[k])
 		}
-		if c.Slots != nil {
-			if id := h.nextSpell(len(c.Slots[h.Level])); id != "" {
-				h.Spells = append(h.Spells, id)
+		for _, id := range h.magic() {
+			if !slices.Contains(knew, id) {
 				got = append(got, rules.Spells[id].Name)
 			}
 		}
@@ -597,24 +667,9 @@ func (h *Hero) gainXP(xp int) (news []levelUp) {
 	return news
 }
 
-// nextSpell finds a spell the hero lacks, from the top level down, useful ones first.
-func (h *Hero) nextSpell(top int) string {
-	for l := top; l >= 1; l-- {
-		story := ""
-		for _, id := range spellsFor(h.Cls, l) {
-			if slices.Contains(h.Spells, id) {
-				continue
-			}
-			if rules.Spells[id].Kind != "story" {
-				return id
-			}
-			story = cmp.Or(story, id)
-		}
-		if story != "" {
-			return story
-		}
-	}
-	return ""
+func (h *Hero) magic() []string {
+	s := NewSheet(h, nil)
+	return slices.Concat(s.Cantrips, s.Spells)
 }
 
 func (h *Hero) describe() string {

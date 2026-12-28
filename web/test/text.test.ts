@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { t, setLang, translated, ABILITY_HELP, SKILL_HELP, CLASS_HELP, FEATURE_HELP } from '../src/text.ts';
+import { t, setLang, translated, CHOICE_HELP, ABILITY_HELP, SKILL_HELP, CLASS_HELP, FEATURE_HELP } from '../src/text.ts';
 
 const R = JSON.parse(readFileSync(new URL('../../game/rules.json', import.meta.url), 'utf8'));
 
@@ -35,17 +35,25 @@ function keysIn(src: string) {
   return keys;
 }
 
-/** What a rules file tells players: its errors, and notes on gear. */
-const messages = (file: string) => [...readFileSync(new URL(`../../game/${file}`, import.meta.url), 'utf8').matchAll(/(?:bad\(|k\.(?:Off|Note) = )"([^"%]+)"/g)].map(m => m[1]);
+/** Powers and choices are called what the class features are called, in English. */
+const named = ['Patient Defense', 'Step of the Wind', 'Adrenaline Rush', ...Object.values<any>(R.CLASSES).flatMap(c => Object.values(c.features).flat() as string[])];
+const rules = ['pack', 'engine', 'grid', 'choices'].map(file => readFileSync(new URL(`../../game/${file}.go`, import.meta.url), 'utf8')).join('\n');
+/** What the rules tell players: errors, notes on gear, and the powers with what they do. */
+const messages = [
+  ...[...rules.matchAll(/(?:bad\(|off\(.*, |k\.(?:Off|Note) = )"([^"%]+)"/g)].map(m => m[1]),
+  ...[...rules.matchAll(/^\s+(?:(?:add|has|from)\(|blows = ?).*"/gm)].flatMap(m => [...m[0].matchAll(/"([A-Z%\d][^"]+)"/g)].map(x => x[1])).filter(x => !/%s|: $/.test(x)),
+].filter(x => !named.some(f => f.includes(x))).map(x => { let n = 0; return translated(x) ? x : x.replace(/\d+|%d/g, () => `{${n++}}`); });
 
 test('every sentence on the screens and in the rules has Indonesian', () => {
   const lineages = Object.values<any>(R.SPECIES).flatMap((s: any) => Object.values(s.lineages || {}));
+  const forms: string[] = R.CLASSES.druid.choices.find((x: any) => x.id === 'forms').from;
   const words = [
     ...keysIn(screens), ...[...screens.matchAll(/(?:toast|new Error)\('([^']+)'\)/g)].map(m => m[1]),
     ...Object.values(R.ABILITIES), ...Object.values<any>(R.SKILLS).map(s => s[0]),
     ...Object.values<any>(R.SPECIES).flatMap(s => [s.blurb, s.lineageLabel, ...s.traits]), ...lineages.flatMap(l => [l.note, l.breath]),
     ...Object.values<any>(R.CLASSES).flatMap(c => [c.blurb, ...(c.items || [])]), ...Object.values<any>(R.BACKGROUNDS).flatMap(b => [b.name, b.blurb, b.feat]),
-    ...[...Object.values<any>(R.WEAPONS), ...Object.values<any>(R.ARMOR)].map(x => x.name), ...messages('pack.go'),
+    ...[...Object.values<any>(R.WEAPONS), ...Object.values<any>(R.ARMOR)].map(x => x.name), ...messages, ...Object.values<any>(R.OPTIONS).map(o => o.text), ...Object.values<any>(R.CLASSES).flatMap(c => (c.choices || []).map((x: any) => x.name)).filter(x => !named.includes(x)),
+    ...forms.flatMap(id => [R.MONSTERS[id].name, R.MONSTERS[id].attack.name]),
     ...Object.values<any>(R.SPELLS).flatMap(s => [s.text, s.type]),
   ].filter(Boolean);
   assert.ok(words.length > 300);
@@ -56,6 +64,7 @@ test('every ability, skill, class and feature is explained', () => {
   for (const [help, all] of [[ABILITY_HELP, R.ABILITIES], [SKILL_HELP, R.SKILLS], [CLASS_HELP, R.CLASSES]]) assert.deepEqual(Object.keys(help).sort(), Object.keys(all).sort());
   const features = [...Object.values<any>(R.CLASSES).flatMap(c => Object.values(c.features).flat()), ...Object.values<any>(R.BACKGROUNDS).map(b => b.feat)];
   assert.deepEqual(features.filter(f => !FEATURE_HELP[f]), []);
+  assert.deepEqual(['cantrips', 'spells', ...Object.values<any>(R.CLASSES).flatMap(c => (c.choices || []).map((x: any) => x.id))].filter(id => !CHOICE_HELP[id]), []);
 });
 
 test('only our own drawings are inserted as raw markup', () => {

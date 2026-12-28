@@ -39,7 +39,7 @@ func choices(species, cls, background string) Hero {
 		from = skillKeys
 	}
 	take(from, sp.ExtraSkills+h.lineage().ExtraSkills)
-	h.Cantrips, h.Spells = spellsFor(cls, 0)[:c.Cantrips], spellsFor(cls, 1)[:c.Spells]
+	h.Cantrips, h.Spells = spellsFor(cls, 0)[:c.Cantrips], spellsFor(cls, 1)[:c.prepared(1)]
 	return h
 }
 
@@ -74,7 +74,7 @@ func press(g *Party, s *Seat) Action {
 	var acts []Action
 	for _, a := range g.abilities(s) {
 		ready := a.Cost == "free" && (a.ID != "surge" || t.Action == 0) || a.Cost == "bonus" && t.Bonus > 0 || a.Cost == "action" && t.Action > 0
-		safe := a.ID != "breath" || len(b.Areas["breath"]) > 0
+		safe := !slices.Contains([]string{"breath", "exhale", "land"}, a.ID) || len(b.Areas[a.ID]) > 0
 		walks := slices.Contains([]string{"dash", "disengage", "dodge", "help"}, a.ID)
 		if a.Left > 0 && a.Off == "" && ready && safe && (!walks || rand.IntN(20) == 0) && a.ID != "inspire" && !(a.ID == "layonhands" && s.HP >= sh.HPMax) {
 			acts = append(acts, Action{Type: "ability", ID: a.ID})
@@ -82,10 +82,11 @@ func press(g *Party, s *Seat) Action {
 	}
 	for _, id := range slices.Concat(sh.Cantrips, sh.Spells) {
 		sp := rules.Spells[id]
+		sp.Bonus = sp.Bonus || s.meta() == "quickened" && !t.Cast
 		if sp.hostile() && len(b.Aims[id]) == 0 && (len(b.Areas[id]) == 0 || b.Areas[id][0].score < 10) {
 			continue
 		}
-		if sp.Kind != "story" && s.canCast(id) && (sp.Bonus && t.Bonus > 0 || !sp.Bonus && t.Action > 0) && !(sp.Level > 0 && t.Cast && s.Free[id] == 0) {
+		if sp.Kind != "story" && s.canCast(id) && !s.Effects.has("rage", "form") && (sp.Bonus && t.Bonus > 0 || !sp.Bonus && t.Action > 0 && !t.Surged) && !(sp.Level > 0 && t.Cast && s.Free[id] == 0) {
 			acts = append(acts, Action{Type: "cast", Spell: id})
 		}
 	}

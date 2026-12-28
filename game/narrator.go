@@ -107,12 +107,17 @@ func heroLine(s *Seat) string {
 		state = append(state, "unconscious")
 	}
 	for _, e := range s.Effects {
-		state = append(state, e.ID)
+		if e.ID == "form" {
+			state = append(state, "in the shape of an animal: "+rules.Monsters[e.Src].Name)
+		} else if e.ID != "meta" {
+			state = append(state, e.ID)
+		}
 	}
 	fmt.Fprintf(b, "- %s [id %s], level %d %s, %s. HP %d/%d, AC %d. Skills: %s. Abilities: %s. Carries: %s.", h.Name, s.ID, h.Level, h.describe(), strings.ToLower(rules.Backgrounds[h.Background].Name), s.HP, sh.HPMax, sh.AC, strings.Join(skills, ", "), strings.Join(mods, " "), strings.Join(carries, ", "))
 	if magic != nil {
 		fmt.Fprintf(b, " Magic: %s.", strings.Join(magic, ", "))
 	}
+	fmt.Fprintf(b, " Features: %s.", strings.Join(sh.Features, ", "))
 	if state != nil {
 		fmt.Fprintf(b, " Now: %s.", strings.Join(state, ", "))
 	}
@@ -833,9 +838,10 @@ func (g *Party) practice(s *Seat, act Action, improvised bool) {
 
 type seatView struct {
 	*Seat
-	Sheet     *Sheet    `json:"sheet"`
-	Abilities []Ability `json:"abilities"`
-	Castable  []string  `json:"castable"`
+	Sheet     *Sheet     `json:"sheet"`
+	Abilities []Ability  `json:"abilities"`
+	Castable  []string   `json:"castable"`
+	Choices   []Decision `json:"choices"`
 }
 
 type placeView struct {
@@ -955,9 +961,9 @@ func (g *Party) View(player string) []byte {
 		v.Roads = append(v.Roads, r)
 	}
 	for _, s := range g.Seats {
-		sv := seatView{Seat: s, Sheet: s.Sheet(), Abilities: g.abilities(s)}
+		sv := seatView{Seat: s, Sheet: s.Sheet(), Abilities: g.abilities(s), Choices: s.Hero.Decisions(s.Rested)}
 		for _, id := range slices.Concat(sv.Sheet.Cantrips, sv.Sheet.Spells) {
-			if s.canCast(id) {
+			if s.canCast(id) || rules.Spells[id].Ritual && g.Combat == nil {
 				sv.Castable = append(sv.Castable, id)
 			}
 		}
