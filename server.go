@@ -127,10 +127,11 @@ var playerName = regexp.MustCompile(`^[\p{L}\p{N} _.-]{2,24}$`)
 
 type heroView struct {
 	*game.Hero
-	Sheet *game.Sheet `json:"sheet"`
+	Sheet   *game.Sheet     `json:"sheet"`
+	Choices []game.Decision `json:"choices"`
 }
 
-func viewHero(h *game.Hero) heroView { return heroView{h, game.NewSheet(h, nil)} }
+func viewHero(h *game.Hero) heroView { return heroView{h, game.NewSheet(h, nil), h.Decisions(true)} }
 
 // heroCard is a hero on the list of games.
 type heroCard struct {
@@ -340,6 +341,23 @@ func (a *app) routes(static fs.FS) http.Handler {
 		}
 		h.ID = rand.Text()
 		return viewHero(h), a.store.addHero(u.ID, h)
+	})
+	api("POST heroes/{id}/choose", func(_ http.ResponseWriter, r *http.Request, u user, read func(any) error) (any, error) {
+		var in struct {
+			ID    string   `json:"id"`
+			Picks []string `json:"picks"`
+		}
+		if err := read(&in); err != nil {
+			return nil, err
+		}
+		h, err := a.freeHero(u, r.PathValue("id"))
+		if err != nil {
+			return nil, err
+		}
+		if err := h.Choose(in.ID, in.Picks, true); err != nil {
+			return nil, err
+		}
+		return viewHero(h), a.store.saveHero(u.ID, h)
 	})
 	// The sheet of a hero who is still being made.
 	api("POST preview", func(_ http.ResponseWriter, _ *http.Request, _ user, read func(any) error) (any, error) {

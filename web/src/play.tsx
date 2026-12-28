@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import * as api from './api';
 import type { Action, Entry, Game, Seat } from './api';
-import { Backdrop, D20Art, Icon, MapView, Portrait, Standing } from './art';
-import { Board, Moves, OrderLine, OrderList, Pips, useFight } from './fight';
+import { Backdrop, D20Art, Icon, MapView, Portrait } from './art';
+import { Board, Moves, OrderLine, OrderList, Pips, Shape, useFight } from './fight';
 import { Bag, Party, Skills, Spells, hpOf, left, type Act } from './menus';
 import { SKILLS, SPELLS, signed } from './rules';
 import { Away, DayBar, Groups, TripCard, Waiting, clock } from './split';
@@ -77,7 +77,7 @@ export function Play({ code, user }: { code: string; user: api.User }) {
   const act: Act = async a => {
     const sp = a.type === 'cast' ? SPELLS[a.spell as string] : null, id = a.id as string;
     const kind = (sp && ['heal', 'ward'].includes(sp.kind) && !sp.party && !sp.self) || a.type === 'potion' || (a.type === 'ability' && ['layonhands', 'spark', 'inspire'].includes(id));
-    const target = kind ? await chooseFriend(g!, mySeat!, a.type === 'potion' || id === 'layonhands' || sp?.range === 5) : undefined;
+    const target = kind ? await chooseFriend(g!, mySeat!, a.type === 'potion' || id === 'layonhands' || sp?.range === 5) : a.target;
     if (target !== null) await send({ ...a, target });
   };
   const f = useFight(g, mySeat, act, send);
@@ -95,7 +95,7 @@ export function Play({ code, user }: { code: string; user: api.User }) {
     if (me.hero.potions) items.push(['potion', t`Healing potion`, `2d4+2 HP. ${left(me.hero.potions)}`]);
     for (const id of s.spells) if (SPELLS[id].kind === 'heal') items.push(['cast:' + id, SPELLS[id].name, spellText(SPELLS[id]), !me.castable.includes(id)]);
     for (const a of me.abilities) if (['secondwind', 'layonhands', 'spark'].includes(a.id)) items.push(['ability:' + a.id, t(a.name), t(a.note), !a.left]);
-    items.push(['rest:short', t`Short rest`, `${t`An hour. Some HP back.`} ${left(Math.max(0, 3 - done.short))}`, done.short >= 3 || !free], ['rest:long', t`Long rest`, `${t`A night. Everything back.`} ${left(Math.max(0, 2 - done.long))}`, (done.long >= 2 && g.walked < 480) || !free]);
+    items.push(['rest:short', t`Short rest`, `${t`An hour. Some HP back.`} ${t`${me.uses.dice || 0} hit dice left.`} ${left(Math.max(0, 3 - done.short))}`, done.short >= 3 || !free], ['rest:long', t`Long rest`, `${t`A night. Everything back.`} ${left(Math.max(0, 2 - done.long))}`, (done.long >= 2 && g.walked < 480) || !free]);
     const [type, id] = (await menu(t`Heal and rest`, items))?.split(':') ?? [];
     if (type === 'rest') await send({ type, kind: id }); else if (type) await act(type === 'cast' ? { type, spell: id } : { type, id });
   };
@@ -145,11 +145,11 @@ export function Play({ code, user }: { code: string; user: api.User }) {
     <aside class="team">{g.combat ? <OrderList g={g} /> : <Party g={g} turn={turn} />}<p class="note">{t(g.adventure.goal)}</p></aside>
     <main class={`${tall ? 'tall' : ''} ${mine && f.begun ? 'begun' : ''}`}><Groups g={g} me={me} open={peek} pick={i => { setPeek(i); setTab('story'); }} />{playing && <TurnBar g={g} me={me} turn={turn} />}
       {peek > 0 && tab === 'story' && <div class="page"><Away g={g} x={g.groups[peek]} find={() => { setPeek(0); setTab('map'); }} /></div>}
-      {tab === 'story' && !peek && <div class="stage">{fighting ? <Board f={f} /> : g.seats.map(s => <Standing key={s.id} hero={s.hero} off={s.hp <= 0} />)}</div>}
+      {tab === 'story' && !peek && <div class="stage">{fighting ? <Board f={f} /> : g.seats.map(s => <Shape key={s.id} s={s} />)}</div>}
       <div class="panel" hidden={tab !== 'story' || peek > 0}><button class="grow" aria-expanded={tall} onClick={() => setTall(!tall)}>{tall ? t`Show the place` : t`Read the whole story`}</button><Log g={g} live={live} shown={tab === 'story'} />
         <div class="dock">{!playing ? <div class="over"><h2>{g.status === 'won' ? t`Victory!` : t`The story ends`}</h2><p>{g.epilogue}</p><button class="btn" onClick={() => go('choose')}>{t`Choose another adventure`}</button></div>
           : <>{me.hp <= 0 && <p class="status"><b>{t`You are down.`}</b> {t`Death saves roll on your turn.`}</p>}{g.busy && <p class="status">{t`The narrator is speaking…`}</p>}{!g.busy && !g.combat && <Waiting g={g} pass={() => send({ type: 'catchup' })} />}{mine && <><button class="btn start" onClick={() => { setTall(false); f.begin(); }}>{t`Your turn, ${me.hero.name}!`}</button><div class="moves8"><Moves f={f} say={words} inspiration={inspiration} /></div></>}
-            <div class="chips">{retry}{!g.combat && <>{(!g.turn || myTurn) && g.options?.map(o => <button key={o} disabled={!free} onClick={() => say(o)}>{t(o)}</button>)}<Button disabled={g.busy} act={rest}>{t`Heal and rest`}</Button></>}{!g.combat && inspiration}</div>
+            <div class="chips">{retry}{!g.combat && <>{(!g.turn || myTurn) && g.options?.map(o => <button key={o} disabled={!free} onClick={() => say(o)}>{t(o)}</button>)}<Button disabled={g.busy} act={rest}>{t`Heal and rest`}</Button></>}{!g.combat && inspiration}{!g.combat && me.choices.some(d => d.new && d.open) && <button onClick={() => setTab('skills')}>{t`New choices for ${me.hero.name}`}</button>}</div>
             {!g.busy && turn && !myTurn ? <p class="status">{t`You can still open your pack, the map and the other pages while you wait.`}</p>
               : !mine && words}</>}</div></div>
       {tab !== 'story' && <div class="page">{tab === 'bag' ? <Bag me={me} act={act} canDrink={playing && !g.busy && me.hp > 0 && (!g.combat || (myTurn && !!g.combat.turn!.bonus))} ready={ready} use={acts ? use : undefined} give={ready && friends.length ? give : undefined} /> : tab === 'skills' ? <Skills me={me} use={acts ? use : undefined} act={ready && !g.combat ? act : undefined} /> : tab === 'spells' ? <Spells me={me} cast={cast} canCast={canCast} />

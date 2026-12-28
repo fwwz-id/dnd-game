@@ -105,6 +105,11 @@ func (s *store) hero(user, id string) (*game.Hero, error) {
 	return h, err
 }
 
+func (s *store) saveHero(user string, h *game.Hero) error {
+	data, _ := json.Marshal(h)
+	return s.exec("UPDATE heroes SET data=? WHERE id=? AND user=?", data, h.ID, user)
+}
+
 func (s *store) addHero(user string, h *game.Hero) error {
 	data, _ := json.Marshal(h)
 	return s.exec("INSERT INTO heroes VALUES (?,?,?,?)", h.ID, user, data, time.Now().UnixMilli())

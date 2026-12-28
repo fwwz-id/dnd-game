@@ -60,6 +60,7 @@ Without a narrator the game runs with a simple practice narrator that only knows
 |---|---|
 | `game/rules.json` | Races, classes, spells and monsters. The screens are built with the same file |
 | `game/rules.go` | Making heroes, character maths, level-ups |
+| `game/choices.go` | What a class lets its player choose: fighting style, prepared spells, animal shapes and so on |
 | `game/engine.go` | Dice, turns, combat, rest. No AI |
 | `game/pack.go` | Weapons, armor, giving things away, using skills and things from the pack. No AI |
 | `game/party.go` | Splitting up, clocks, walking, camps and meeting again. No AI |
@@ -83,6 +84,10 @@ A hero can be on one adventure at a time, so two games never overwrite each othe
 
 ## Rules and simplifications
 
-Based on the D&D System Reference Document 5.2.1 (the 2024 rules). Levels 1 to 5. Fights are on a board of 8 by 10 squares of 1.5 m (`game/grid.go`), with one map for every kind of place in `game/maps.txt`. Large monsters take one square too, and subclasses, Wild Shape and most feats are not in yet. Everyone owns their own weapons and armor. Changing weapons is free, a shield takes an action in a fight, and armor cannot be changed there. Heroes cannot wear armor that their class is not trained for, where the rules only make it a bad idea. Handing something to a friend next to you is free once a turn, then takes an action. Level 4 raises your main ability, and new spells are chosen for you. Solo heroes face weaker foes. If the whole party falls, they wake up at the start and lose half their gold instead of dying for good.
+Based on the D&D System Reference Document 5.2.1 (the 2024 rules). Levels 1 to 5. Fights are on a board of 8 by 10 squares of 1.5 m (`game/grid.go`), with one map for every kind of place in `game/maps.txt`. Every class has its powers of levels 1 to 3 with the one subclass the SRD gives it. Level 5 has a part of its powers. Every hero starts with good picks for all choices, and players change them when the rules allow it; a pick that nobody has looked at yet can be made at any time outside a fight.
+
+Not in yet: most reactions that a player decides on (Shield, Hellish Rebuke, Counterspell), a part of the spells, most feats, most weapons and armor, the special attacks of monsters, and levels 6 to 20. Of the class powers these are missing: Fast Hands, Wild Companion, Stunning Strike, Cunning Strike, throwing back a deflected attack, the Pacts of the Tome and the Chain, and a part of the invocations and metamagic. Some powers that ask for a quick answer at the table happen by themselves, such as Cutting Words, Deflect Attacks and Tactical Mind.
+
+House rules: large monsters take one square too. A class with Weapon Mastery masters every weapon it owns. Everyone owns their own weapons and armor. Changing weapons is free, a shield takes an action in a fight, and armor cannot be changed there. Heroes cannot wear armor that their class is not trained for, where the rules only make it a bad idea. Handing something to a friend next to you is free once a turn, then takes an action. Level 4 raises your main ability. Solo heroes face weaker foes. If the whole party falls, they wake up at the start and lose half their gold instead of dying for good.
 
 This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode. This project is not affiliated with or endorsed by Wizards of the Coast.

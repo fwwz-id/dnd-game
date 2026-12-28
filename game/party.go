@@ -65,6 +65,7 @@ func (g *Game) Loaded(data []byte) error {
 	}
 	for _, s := range g.Everyone() {
 		s.Hero.Outfit()
+		s.catchUp()
 	}
 	for _, p := range g.Parties {
 		p.Game, p.Busy, p.Roll = g, false, nil

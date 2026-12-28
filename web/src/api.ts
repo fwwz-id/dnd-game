@@ -1,14 +1,14 @@
-import type { Draft, Hero, Power, Sheet } from './rules';
+import type { Decision, Draft, Hero, Power, Sheet } from './rules';
 
 export type User = { id: string; name: string };
 export type Session = { user: User | null; narrator: 'ai' | 'practice'; needsInvite: boolean };
-export type SavedHero = Hero & { sheet: Sheet };
+export type SavedHero = Hero & { sheet: Sheet; choices: Decision[] };
 export type Tale = { id: string; title: string; tagline: string; theme: string; level: number; length: string; custom: boolean };
 export type GameCard = { code: string; title: string; theme: string; status: Game['status']; place: string; heroes: (Pick<Hero, 'name' | 'species' | 'cls' | 'look'>)[] };
-type Effects = { effects: { id: string }[] };
-export type Seat = Effects & { id: string; player: string; hero: Hero; sheet: Sheet; abilities: Power[]; castable: string[]; hp: number; temp: number; slots: number[]; free: Record<string, number>; dead: boolean; inspiration: boolean; armed: boolean; /** Rolls their own dice. */ manual?: boolean };
+type Effects = { effects: { id: string; src?: string }[] };
+export type Seat = Effects & { id: string; player: string; hero: Hero; sheet: Sheet; abilities: Power[]; choices: Decision[]; uses: Record<string, number>; castable: string[]; hp: number; temp: number; slots: number[]; free: Record<string, number>; dead: boolean; inspiration: boolean; armed: boolean; /** Rolls their own dice. */ manual?: boolean };
 export type Foe = Effects & { id: string; type: string; name: string; hp: number; max: number; fled?: boolean };
-export type Turn = { id: string; action: number; bonus: number; attacks: number; cast: boolean; /** Squares left to walk. */ steps: number };
+export type Turn = { id: string; action: number; bonus: number; attacks: number; cast: boolean; /** On an extra action, which is not for magic. */ surged: boolean; /** Squares left to walk. */ steps: number };
 /** How an attack on a foe looks from here: the die needed, two dice or one, and the cover. */
 export type Aim = { need?: number; adv?: number; cover?: number };
 /** One way to aim a spell that fills several squares. */
@@ -57,6 +57,7 @@ export const heroes = () => get<SavedHero[]>('heroes');
 export const addHero = (d: Draft) => post<SavedHero>('heroes', d);
 /** The numbers of a hero who is not saved yet. Rejects while choices are unfinished. */
 export const preview = (d: Draft) => post<Sheet>('preview', { ...d, name: d.name || 'x' });
+export const choose = (hero: string, id: string, picks: string[]) => post(`heroes/${enc(hero)}/choose`, { id, picks });
 export const dropHero = (id: string) => call('DELETE', 'heroes/' + enc(id));
 export const adventures = () => get<Tale[]>('adventures');
 export const write = (idea: string, level: number) => post<Tale>('adventures', { idea, level });

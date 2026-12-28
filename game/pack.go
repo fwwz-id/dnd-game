@@ -61,18 +61,23 @@ func (c *Class) masters(w *Weapon) bool {
 }
 
 // attack is what a hero does with a weapon.
-func (s *Sheet) attack(h *Hero, id, name string) Attack {
-	c, w := rules.Classes[h.Cls], rules.Weapons[id]
-	a := Attack{ID: id, Name: name, Dmg: w.Dmg, Ability: "str", Type: w.Type, Ranged: w.Ranged, Finesse: w.Finesse, Range: max(1, w.Range/5), Long: max(1, w.Long/5)}
+func (s *Sheet) attack(h *Hero, c *Class, options []string, shield bool, id, name string) Attack {
+	w := rules.Weapons[id]
+	a := Attack{ID: id, Name: name, Dmg: w.Dmg, Ability: "str", Type: w.Type, Ranged: w.Ranged, Finesse: w.Finesse, light: w.Light, Range: max(1, w.Range/5), Long: max(1, w.Long/5)}
 	martialArts := h.Cls == "monk" && !w.Ranged && (!w.Martial || w.Light)
 	if w.Ranged || ((w.Finesse || martialArts) && s.Mods["dex"] > s.Mods["str"]) {
 		a.Ability = "dex"
 	}
-	if martialArts {
+	if w.Versatile != "" && !shield {
+		a.Dmg = w.Versatile
+	}
+	if martialArts && h.Level >= 5 {
+		a.Dmg = "1d8"
+	} else if martialArts && a.Dmg != "1d8" {
 		a.Dmg = "1d6"
-		if h.Level >= 5 {
-			a.Dmg = "1d8"
-		}
+	}
+	if slices.Contains(options, "great") && (w.Two || w.Versatile != "" && !shield) && !w.Ranged {
+		a.fix = func(v, _ int) int { return max(3, v) }
 	}
 	a.Bonus = s.Mods[a.Ability]
 	a.Hit = a.Bonus
@@ -81,6 +86,9 @@ func (s *Sheet) attack(h *Hero, id, name string) Attack {
 		if c.Mastery {
 			a.Mastery = w.Mastery
 		}
+	}
+	if w.Ranged && slices.Contains(options, "archery") {
+		a.Hit += 2
 	}
 	needs := "str"
 	if w.Ranged {
@@ -91,9 +99,9 @@ func (s *Sheet) attack(h *Hero, id, name string) Attack {
 }
 
 // outfit fills in the attacks and what each piece of gear is good for.
-func (s *Sheet) outfit(h *Hero, shield bool) {
-	c := rules.Classes[h.Cls]
-	s.fist = s.attack(h, "unarmed", rules.Weapons["unarmed"].Name)
+func (s *Sheet) outfit(h *Hero, options []string, shield bool) {
+	c := h.class()
+	s.fist = s.attack(h, &c, options, shield, "unarmed", rules.Weapons["unarmed"].Name)
 	for _, g := range h.Gear {
 		k := Kit{Gear: g}
 		if w, ok := rules.Weapons[g.ID]; !ok {
@@ -107,7 +115,7 @@ func (s *Sheet) outfit(h *Hero, shield bool) {
 		} else if w.Two && shield {
 			k.Off = "It needs both hands. Take off your shield first."
 		} else {
-			a := s.attack(h, g.ID, g.Name)
+			a := s.attack(h, &c, options, shield, g.ID, g.Name)
 			if !c.masters(&w) {
 				k.Note = "Your class is not trained with this, so it hits less often."
 			} else if a.unwieldy {
@@ -123,6 +131,10 @@ func (s *Sheet) outfit(h *Hero, shield bool) {
 	}
 	if s.Attacks == nil {
 		s.Attacks = []Attack{s.fist}
+	}
+	if slices.Contains(options, "blade") && !shield {
+		w := rules.Weapons["greatsword"]
+		s.Attacks = append(s.Attacks, Attack{ID: "pact", Name: "Pact weapon", Hit: s.Mods["cha"] + s.Prof, Dmg: w.Dmg, Bonus: s.Mods["cha"], Ability: "cha", Type: w.Type, Range: 1, Long: 1})
 	}
 }
 

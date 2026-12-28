@@ -6,13 +6,15 @@ export type Ability = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
 type Scores = Record<Ability, number>;
 type Lineage = { name: string; note?: string; breath?: string; cantrips?: string[]; extraSkills?: number };
 type Species = { name: string; blurb: string; traits: string[]; lineageLabel?: string; lineages?: Record<string, Lineage>; extraSkills?: number; extraSkillFrom?: string[] };
-type Class = { name: string; blurb: string; prime: Ability[]; pick: number; skills: string[]; weapons: string[]; items?: string[]; cast?: Ability; cantrips?: number; spells?: number; features: Record<string, string[]> };
+type Class = { name: string; blurb: string; prime: Ability[]; pick: number; skills: string[]; weapons: string[]; items?: string[]; cast?: Ability; cantrips?: number; prepared?: number[]; features: Record<string, string[]> };
 type Background = { name: string; blurb: string; abilities: Ability[]; skills: string[]; cantrips?: string[]; free?: Record<string, number>; castWith?: Ability; feat: string };
-export type Spell = { name: string; level: number; classes: string[]; kind: string; text: string; type?: string; dmg?: string; bonus?: boolean; party?: boolean; self?: boolean; effect?: string; /** In feet, five to a square. */ range?: number; area?: string };
-export type Attack = { id: string; name: string; hit: number; dmg: string; bonus: number; type: string; /** In squares. */ range: number };
+export type Spell = { name: string; level: number; classes: string[]; kind: string; text: string; type?: string; dmg?: string; bonus?: boolean; party?: boolean; self?: boolean; effect?: string; /** In feet, five to a square. */ range?: number; area?: string; ritual?: boolean };
+export type Attack = { id: string; name: string; hit: number; dmg: string; bonus: number; type: string; /** In squares. */ range: number; ranged: boolean };
 /** A weapon or piece of armor in the pack. */
 export type Kit = { id: string; name: string; /** In hand or worn. */ on: boolean; /** Why it cannot be used. */ off?: string; note?: string };
-export type Power = { id: string; name: string; cost: 'free' | 'bonus' | 'action'; left: number; note: string; /** Why it cannot be used now. */ off?: string };
+export type Power = { id: string; name: string; cost: 'free' | 'bonus' | 'action'; left: number; note: string; /** Why it cannot be used now. */ off?: string; /** Waits for the next spell. */ on?: boolean };
+/** Something a class lets the player pick. */
+export type Decision = { id: string; name: string; when: string; from: string[]; n: number; got: string[]; open: boolean; /** Not looked at yet. */ new: boolean };
 export type Draft = { step: number; species: string; lineage: string | null; cls: string; background: string; look: number; name: string; bio: string; method: 'array' | 'points'; base: Scores; bonus: Partial<Scores>; skills: string[]; cantrips: string[]; spells: string[] };
 export type Hero = Omit<Draft, 'step' | 'method'> & { id: string; level: number; xp: number; gold: number; potions: number; items: string[]; victories: number };
 export type Sheet = { hpMax: number; ac: number; init: number; spellDC: number; mods: Scores; scores: Scores; saves: Scores; skills: Record<string, number>; trained: string[]; attacks: Attack[]; attacksPerTurn: number; cantrips: string[]; spells: string[]; slots: number[]; features: string[]; kit: Kit[] };
@@ -26,7 +28,8 @@ export const SPELLS: Record<string, Spell> = R.SPELLS;
 export const SKILLS = R.SKILLS as unknown as Record<string, [name: string, ability: Ability]>;
 export const WEAPONS: Record<string, { name: string; two?: boolean }> = R.WEAPONS;
 export const ARMOR: Record<string, { name: string; kind: string; base?: number; maxDex?: number }> = R.ARMOR;
-export const MONSTERS: Record<string, { kind: string }> = R.MONSTERS;
+export const MONSTERS: Record<string, { name: string; kind: string; ac: number; speed?: number; attack: { dmg: string } }> = R.MONSTERS;
+export const OPTIONS: Record<string, { name: string; text: string }> = R.OPTIONS;
 export const POINT_COST: Record<number, number> = R.POINT_COST;
 export const { ABILITIES, STANDARD_ARRAY, POINT_BUDGET, XP_FOR, MAX_LEVEL } = R;
 export const ABILITY_KEYS = Object.keys(ABILITIES) as Ability[], SKILL_KEYS = Object.keys(SKILLS);
@@ -56,5 +59,5 @@ export function suggest(b: Build): Suggestion {
   take(c.skills, picks.cls); take(picks.extraFrom, picks.extra);
   const order: Record<string, number> = { control: 1, save: 1, ward: 2, story: 3 }, useful = (id: string) => order[SPELLS[id].kind] || 0, known = granted(b);
   const best = (level: number, n = 0) => spellsFor(b.cls, level).sort((x, y) => +known.includes(x) - +known.includes(y) || useful(x) - useful(y)).slice(0, n);
-  return { base, bonus, skills, cantrips: best(0, c.cantrips), spells: best(1, c.spells) };
+  return { base, bonus, skills, cantrips: best(0, c.cantrips), spells: best(1, c.prepared?.[1]) };
 }

@@ -485,3 +485,28 @@ func TestTwoPartiesPlayAtTheSameTime(t *testing.T) {
 	ana.watch(code, func(g gameView) bool { return settled(g) && len(g.Seats) == 2 })
 	budi.want(200, "POST", "games/"+code+"/leave", "")
 }
+
+func TestChoosingPowers(t *testing.T) {
+	server, _, _ := setup(t)
+	ana, eve := newPlayer(t, server).join("Ana"), newPlayer(t, server).join("Eve")
+	id := ana.hero("Mira")
+	var h struct {
+		Choices []struct {
+			ID   string   `json:"id"`
+			Got  []string `json:"got"`
+			Open bool     `json:"open"`
+		} `json:"choices"`
+	}
+	first := `{"id":"style","picks":["archery"]}`
+	eve.want(400, "POST", "heroes/"+id+"/choose", first)
+	ana.want(200, "POST", "heroes/"+id+"/choose", first).into(t, &h)
+	if len(h.Choices) != 1 || h.Choices[0].Got[0] != "archery" || h.Choices[0].Open {
+		t.Errorf("%+v", h)
+	}
+	if r := ana.want(200, "GET", "heroes", ""); !bytes.Contains(r.body, []byte(`"got":["archery"]`)) {
+		t.Error("the choice is not saved")
+	}
+	ana.want(400, "POST", "heroes/"+id+"/choose", `{"id":"style","picks":["defense"]}`)
+	ana.start(id)
+	ana.want(400, "POST", "heroes/"+id+"/choose", first) // the game holds the hero now
+}
