@@ -2173,6 +2173,8 @@ func (g *Party) heroAct(s *Seat, act Action) (ended, story bool, err error) {
 		err = g.drinkPotion(s, act.Target)
 	case "ability":
 		err = g.useAbility(s, act)
+	case "buy", "sell":
+		err = g.trade(s, act)
 	case "equip":
 		err = g.equip(s, act.Item)
 	case "give":
@@ -2213,6 +2215,9 @@ func (g *Party) heroAct(s *Seat, act Action) (ended, story bool, err error) {
 
 func (g *Party) attack(s *Seat, act Action) error {
 	t, sh := g.Combat.Turn, s.Sheet()
+	if grips[act.Weapon] != "" {
+		return g.grip(s, act)
+	}
 	a := sh.Attacks[max(0, slices.IndexFunc(sh.Attacks, func(a Attack) bool { return a.ID == act.Weapon }))]
 	if t.Action == 0 && t.Attacks == 0 {
 		return bad("You have used your action.")
@@ -2255,10 +2260,13 @@ func (g *Party) attack(s *Seat, act Action) error {
 			return bad("No spell slots left to smite.")
 		}
 	}
-	if t.Attacks == 0 {
-		t.Action, t.Attacks = 0, sh.AttacksPerTurn
+	if a.loading && t.Attacks > 0 && slices.Contains(t.Did, "loaded") {
+		return bad("This weapon fires only once per action.")
 	}
-	t.Attacks--
+	t.attack(sh)
+	if a.loading {
+		t.once("loaded")
+	}
 	spot := g.Combat.Spots[f.ID]
 	if a.light {
 		t.Light = a.ID
@@ -2273,6 +2281,9 @@ func (g *Party) attack(s *Seat, act Action) error {
 			s.Slots[a.smite-1]--
 		}
 	}
+	if a.ID == "unarmed" && f.alive() && s.Hero.grappler() && !f.held(s) && t.once("grab") {
+		g.hold(s, f, "grab")
+	}
 	if s.Hero.has("horde") {
 		if x := g.beyond(s, f, spot, a); x != nil && t.once("horde") {
 			a.smite, a.with = 0, ""
@@ -2280,6 +2291,72 @@ func (g *Party) attack(s *Seat, act Action) error {
 		}
 	}
 	return nil
+}
+
+// attack uses one attack of the action.
+func (t *Turn) attack(sh *Sheet) {
+	if t.Attacks == 0 {
+		t.Action, t.Attacks = 0, sh.AttacksPerTurn
+		t.Did = slices.DeleteFunc(t.Did, func(x string) bool { return x == "loaded" })
+	}
+	t.Attacks--
+}
+
+// grips are the things to do with bare hands in place of an attack.
+var grips = map[string]string{"grab": "Grab", "shove": "Shove", "trip": "Trip"}
+
+func (g *Party) grip(s *Seat, act Action) error {
+	t, sh := g.Combat.Turn, s.Sheet()
+	if t.Action == 0 && t.Attacks == 0 {
+		return bad("You have used your action.")
+	}
+	if s.Effects.has("form") {
+		return bad("Animals cannot do that. Return to your own shape first.")
+	}
+	f, err := g.target(s, act.Target, sh.fist)
+	if err != nil {
+		return err
+	}
+	if act.Weapon == "grab" && f.held(s) {
+		return bad("You already hold that foe.")
+	}
+	t.attack(sh)
+	s.Effects.drop("hidden", "steady", "invisible", "sanctuary")
+	g.hold(s, f, act.Weapon)
+	return nil
+}
+
+// hold grabs, shoves or trips a foe that fails its save.
+func (g *Party) hold(s *Seat, f *Foe, how string) {
+	sh := s.Sheet()
+	dc := 8 + sh.Mods["str"] + sh.Prof
+	if f.resist(f.wriggle(), dc, false) {
+		g.event("", "%s grabs at %s, but it slips away.", "%s nyoba megang %s, tapi lolos.", s.Hero.Name, f.Name)
+		return
+	}
+	switch how {
+	case "grab":
+		f.Effects.add(Effect{ID: "grappled", Src: s.ID, DC: dc})
+		g.event("", "%s grabs %s and holds on.", "%s megangin %s erat-erat.", s.Hero.Name, f.Name)
+	case "trip":
+		f.Effects.add(Effect{ID: "prone"})
+		g.event("", "%s is knocked prone.", "%s jatuh telentang.", f.Name)
+	case "shove":
+		g.push(f, g.Combat.Spots[s.ID], 1)
+	}
+}
+
+// held reports whether a hero has this foe in their grip.
+func (f *Foe) held(s *Seat) bool {
+	return slices.ContainsFunc(f.Effects, func(e Effect) bool { return e.ID == "grappled" && e.Src == s.ID })
+}
+
+// wriggle is the ability that a foe uses against a grip.
+func (f *Foe) wriggle() string {
+	if a := f.monster().Abilities; a[1] > a[0] {
+		return "dex"
+	}
+	return "str"
 }
 
 // moreToDo reports whether the hero still has something useful to press this turn.

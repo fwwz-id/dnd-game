@@ -10,6 +10,8 @@ type Class = { name: string; blurb: string; prime: Ability[]; pick: number; skil
 type Background = { name: string; blurb: string; abilities: Ability[]; skills: string[]; cantrips?: string[]; free?: Record<string, number>; castWith?: Ability; feat: string };
 export type Spell = { name: string; level: number; classes: string[]; kind: string; text: string; type?: string; dmg?: string; bonus?: boolean; party?: boolean; self?: boolean; effect?: string; /** In feet, five to a square. */ range?: number; area?: string; ritual?: boolean; /** Of use outside fights too. */ long?: boolean; /** Takes minutes, so not in a fight. */ slow?: boolean };
 export type Attack = { id: string; name: string; hit: number; dmg: string; bonus: number; type: string; /** In squares. */ range: number; ranged: boolean };
+/** Something for sale, with its price in gold. */
+export type Ware = Kit & { price: number };
 /** A weapon or piece of armor in the pack. */
 export type Kit = { id: string; name: string; /** In hand or worn. */ on: boolean; /** Why it cannot be used. */ off?: string; note?: string };
 export type Power = { id: string; name: string; cost: 'free' | 'bonus' | 'action'; left: number; note: string; /** Why it cannot be used now. */ off?: string; /** Waits for the next spell. */ on?: boolean };
@@ -26,8 +28,8 @@ export const CLASSES = R.CLASSES as unknown as Record<string, Class>;
 export const BACKGROUNDS = R.BACKGROUNDS as unknown as Record<string, Background>;
 export const SPELLS: Record<string, Spell> = R.SPELLS;
 export const SKILLS = R.SKILLS as unknown as Record<string, [name: string, ability: Ability]>;
-export const WEAPONS: Record<string, { name: string; two?: boolean }> = R.WEAPONS;
-export const ARMOR: Record<string, { name: string; kind: string; base?: number; maxDex?: number }> = R.ARMOR;
+export const WEAPONS: Record<string, { name: string; dmg: string; type: string; cost?: number; two?: boolean; versatile?: string; finesse?: boolean; light?: boolean; reach?: boolean; range?: number }> = R.WEAPONS;
+export const ARMOR: Record<string, { name: string; kind: string; cost: number; base?: number; maxDex?: number }> = R.ARMOR;
 export const MONSTERS: Record<string, { name: string; kind: string; ac: number; speed?: number; attack: { dmg: string } }> = R.MONSTERS;
 export const OPTIONS: Record<string, { name: string; text: string }> = R.OPTIONS;
 export const POINT_COST: Record<number, number> = R.POINT_COST;

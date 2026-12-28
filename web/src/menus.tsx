@@ -4,7 +4,7 @@ import { useState } from 'preact/hooks';
 import type { Action, Game, Seat } from './api';
 import { ItemArt, Portrait } from './art';
 import { Choices } from './choices';
-import { ARMOR, MONSTERS, SKILLS, SKILL_KEYS, SPELLS, WEAPONS, signed, type Kit, type Power, type Sheet } from './rules';
+import { ARMOR, MONSTERS, SKILLS, SKILL_KEYS, SPELLS, WEAPONS, signed, type Kit, type Power, type Sheet, type Ware } from './rules';
 import { SKILL_HELP, help, t } from './text';
 import { Button, Term, spellText, states, toHit, toast } from './ui';
 
@@ -16,16 +16,20 @@ export const Bar = ({ hp, max, hero }: { hp: number; max: number; hero?: boolean
 /** Animal shapes are named after the animal. */
 export const powerName = (a: Power) => a.id.startsWith('form:') ? `Wild Shape: ${t(MONSTERS[a.id.slice(5)].name)}` : a.id.startsWith('react:') ? `${t`Reaction`}: ${SPELLS[a.id.slice(6)].name}` : t(a.name);
 
+/** Gear sells for half its price. */
+const pays = (id: string) => Math.floor(((WEAPONS[id] || ARMOR[id])?.cost || 0) / 2);
+
 type Thing = { name: string; kind: 'gear' | 'potion' | 'gold' | 'item'; note: string; n: number; kit?: Kit };
 /** What a piece of gear does, in words and numbers. */
 function gearNote(k: Kit, s: Sheet) {
-  const attack = s.attacks.find(a => a.id === k.id), a = ARMOR[k.id];
-  const does = attack ? toHit(attack) + (WEAPONS[k.id].two ? `. ${t`Needs both hands`}` : '') : !a ? '' : a.kind === 'shield' ? t`+2 armor class, but it takes up one hand` : a.maxDex === 0 ? t`Armor class ${a.base!}` : t`Armor class ${a.base!}, and your Dexterity adds to it`;
+  const attack = s.attacks.find(a => a.id === k.id), a = ARMOR[k.id], w = WEAPONS[k.id];
+  const ways = w && [w.two && t`Needs both hands`, w.reach && t`Hits two squares away`, w.range && t`Reach ${w.range / 5} squares.`.replace(/\.$/, ''), w.finesse && t`Works with Dexterity too`, w.light && t`Light, so good as a second weapon`].filter(Boolean);
+  const does = w ? [attack ? toHit(attack) : t`${w.dmg} ${t(w.type)} damage`, ...ways].join('. ') : !a ? '' : a.kind === 'shield' ? t`+2 armor class, but it takes up one hand` : a.maxDex === 0 ? t`Armor class ${a.base!}` : t`Armor class ${a.base!}, and your Dexterity adds to it`;
   return [does && does + '.', k.off && t(k.off), k.note && t(k.note)].filter(Boolean).join(' ');
 }
 
 /** `use` tells the narrator, `give` asks for whom. Both are missing while they are not possible. */
-export function Bag({ me, act, canDrink, ready, use, give }: { me: Seat; act: Act; canDrink: boolean; /** The hero can handle things now. */ ready: boolean; use?: (a: { item: string }) => Promise<unknown>; give?: (a: { kind?: string; item?: string }, name: string) => Promise<unknown> }) {
+export function Bag({ me, act, canDrink, ready, use, give, shop }: { me: Seat; shop?: Ware[] | null; act: Act; canDrink: boolean; /** The hero can handle things now. */ ready: boolean; use?: (a: { item: string }) => Promise<unknown>; give?: (a: { kind?: string; item?: string }, name: string) => Promise<unknown> }) {
   const { sheet: s, hero: h } = me, things: Thing[] = [];
   const add = (x: Thing) => { const same = things.find(y => y.name === x.name && y.kind === x.kind); if (!same) things.push(x); else { same.n++; if (x.kit?.on) same.kit = x.kit; } };
   for (const k of s.kit) add({ name: k.name, kind: 'gear', note: gearNote(k, s), n: 1, kit: k });
@@ -40,7 +44,10 @@ export function Bag({ me, act, canDrink, ready, use, give }: { me: Seat; act: Ac
       {one.kind === 'potion' && <Button class="btn" disabled={!canDrink} act={() => act({ type: 'potion' })}>{t`Drink, or feed it to a friend`}</Button>}
       {equip && <Button class="btn" disabled={!ready} act={() => act({ type: 'equip', item: one.name })}>{!wear ? t`Hold this` : k.on ? t`Take off` : t`Put on`}</Button>}
       {one.kind === 'item' && <Button class="btn" disabled={!use} act={() => use!({ item: one.name })}>{t`Use it`}</Button>}
-      {k?.id !== 'unarmed' && !(one.kind === 'gold' && !h.gold) && <Button class="btn plain" disabled={!give} act={() => give!(one.kind === 'potion' || one.kind === 'gold' ? { kind: one.kind } : { item: one.name }, t(one.name))}>{t`Give to a friend`}</Button>}</div></div></>;
+      {k?.id !== 'unarmed' && !(one.kind === 'gold' && !h.gold) && <Button class="btn plain" disabled={!give} act={() => give!(one.kind === 'potion' || one.kind === 'gold' ? { kind: one.kind } : { item: one.name }, t(one.name))}>{t`Give to a friend`}</Button>}
+      {shop && k && pays(k.id) > 0 && <Button class="btn plain" disabled={!ready} act={() => act({ type: 'sell', item: one.name })}>{t`Sell for ${pays(k.id)} gold`}</Button>}</div></div>
+    {shop && <><h3>{t`Shop`}</h3><p class="note">{t`You have ${h.gold} gold. What suits you best comes first.`}</p><div class="arms">
+      {[{ id: 'potion', name: 'Healing potion', price: 50, note: '' }, ...shop].map(w => <Button key={w.id} class={w.price > h.gold ? 'off' : ''} disabled={!ready} act={() => w.price > h.gold ? toast('You do not have that much gold.') : act({ type: 'buy', item: w.id })}><b>{t(w.name)}: {t`${w.price} gold`}</b><small>{w.id === 'potion' ? t`Gives back 2d4+2 hit points. Costs a bonus action in a fight.` : gearNote(w as Ware, s)}</small></Button>)}</div></>}</>;
 }
 
 export function Skills({ me, use, act }: { me: Seat; use?: (a: { skill: string }) => Promise<unknown>; /** Only between fights, which have their own buttons for powers. */ act?: Act }) {

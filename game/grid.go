@@ -445,10 +445,10 @@ func (g *Party) aim(s *Seat, f *Foe, a Attack) (Aim, error) {
 	if !ok {
 		return Aim{}, bad("You cannot see that foe from here.")
 	}
-	near, shot, has := n <= 1, a.Range > 1 && (a.Ranged || n > 1), f.Effects.has
+	near, shot, has := n <= 1, a.Range > 1 && (a.Ranged || n > max(1, a.reach)), f.Effects.has
 	plus := has(helpless...) || has("outlined", "restrained", "exposed", "blinded") || slices.ContainsFunc(f.Effects, func(e Effect) bool { return e.ID == "vexed" && e.Src == s.ID }) ||
 		(a.pack && g.beside(to, s)) || (has("prone") && near) || f.helped(s) ||
-		s.Effects.has("hidden", "steady", "invisible") || (s.Effects.has("reckless") && a.Ability == "str") || (a.spell && s.Effects.has("sorcery"))
+		s.Effects.has("hidden", "steady", "invisible") || (s.Effects.has("reckless") && a.Ability == "str") || (a.spell && s.Effects.has("sorcery")) || (f.held(s) && s.Hero.grappler())
 	minus := a.unwieldy || s.Effects.has("poisoned", "restrained") || (has("prone") && !near) || n > a.Range || (shot && g.pressed(true, from))
 	out := Aim{Need: clamp(f.monster().AC+cover-a.Hit, 2, 20), Cover: cover}
 	if plus && !minus {
@@ -717,6 +717,9 @@ func (g *Party) chase(f *Foe, steps int) (map[int]way, int) {
 func (f *Foe) shake() {
 	f.Effects = slices.DeleteFunc(f.Effects, func(e Effect) bool {
 		sp, out := rules.Spells[e.Spell], slices.Contains(helpless, e.ID)
+		if e.ID == "grappled" {
+			return f.save(f.wriggle(), e.DC)
+		}
 		return e.Once && (out || e.ID == "blinded") || (sp.Shake || out) && f.save(cmp.Or(sp.Save, "wis"), cmp.Or(e.DC, 10))
 	})
 }
@@ -734,6 +737,10 @@ func (g *Party) foeTurn(f *Foe) {
 			}
 		}
 	}
+	f.Effects = slices.DeleteFunc(f.Effects, func(e Effect) bool { // a grip ends when the hero falls or is out of reach
+		s, err := g.Seat(e.Src)
+		return e.ID == "grappled" && (err != nil || s.HP <= 0 || s.Effects.has(helpless...) || apart(at[s.ID], at[f.ID]) > 1)
+	})
 	defer f.shake()
 	if f.Effects.has("turned") {
 		g.event("", "%s backs away in fear.", "%s mundur ketakutan.", f.Name)
@@ -764,7 +771,7 @@ func (g *Party) foeTurn(f *Foe) {
 		}
 	}
 	steps := m.Speed / 5
-	if f.Effects.has("restrained") {
+	if f.Effects.has("restrained", "grappled") {
 		steps = 0
 	} else if f.Effects.has("prone") {
 		f.Effects.drop("prone") // getting up takes half of its steps
@@ -870,7 +877,7 @@ func (g *Party) foeStrike(f *Foe, s *Seat, a Blow) {
 	ac, n := s.Sheet().AC+cover, apart(from, to)
 	pack := f.monster().Pack && slices.ContainsFunc(g.bodies(), func(b body) bool { return !b.hero && b.able && b.id != f.ID && apart(b.at, to) <= 1 })
 	r := d20(a.Hit, pack || s.Effects.has("reckless", "restrained") || s.Effects.has(helpless...),
-		s.Effects.has("dodge", "hidden", "blur", "invisible") || (s.Effects.has("evilward") && f.monster().Unnatural) || f.Effects.has("restrained", "poisoned", "prone", "sapped", "blinded", "weakened") || n > a.Range || (a.Long > a.Range && g.pressed(false, from)), false)
+		s.Effects.has("dodge", "hidden", "blur", "invisible") || (s.Effects.has("evilward") && f.monster().Unnatural) || f.Effects.has("restrained", "poisoned", "prone", "sapped", "blinded", "weakened") || f.Effects.has("grappled") && !f.held(s) || n > a.Range || (a.Long > a.Range && g.pressed(false, from)), false)
 	f.Effects.drop("sapped")
 	r.Total -= f.bane()
 	far := ""
@@ -1002,6 +1009,9 @@ func (g *Party) board(s *Seat) *boardView {
 	}
 	for _, a := range sh.Attacks {
 		aims(a.ID, a)
+	}
+	for id := range grips {
+		aims(id, sh.fist)
 	}
 	for _, id := range slices.Concat(sh.Cantrips, sh.Spells) {
 		if sp := rules.Spells[id]; !s.canCast(id) {

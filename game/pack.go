@@ -1,7 +1,9 @@
 package game
 
 import (
+	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 )
@@ -63,9 +65,12 @@ func (c *Class) masters(w *Weapon) bool {
 // attack is what a hero does with a weapon.
 func (s *Sheet) attack(h *Hero, c *Class, options []string, shield bool, id, name string) Attack {
 	w := rules.Weapons[id]
-	a := Attack{ID: id, Name: name, Dmg: w.Dmg, Ability: "str", Type: w.Type, Ranged: w.Ranged, Finesse: w.Finesse, light: w.Light, Range: max(1, w.Range/5), Long: max(1, w.Long/5)}
+	a := Attack{ID: id, Name: name, Dmg: w.Dmg, Ability: "str", Type: w.Type, Ranged: w.Ranged, Finesse: w.Finesse, light: w.Light, Range: max(1, w.Range/5), Long: max(1, w.Long/5), loading: w.Loading}
+	if w.Reach {
+		a.Range, a.Long, a.reach = 2, 2, 2
+	}
 	martialArts := h.Cls == "monk" && !w.Ranged && (!w.Martial || w.Light)
-	if w.Ranged || ((w.Finesse || martialArts) && s.Mods["dex"] > s.Mods["str"]) {
+	if w.Ranged && !w.Finesse || ((w.Finesse || martialArts) && s.Mods["dex"] > s.Mods["str"]) {
 		a.Ability = "dex"
 	}
 	if w.Versatile != "" && !shield {
@@ -98,39 +103,47 @@ func (s *Sheet) attack(h *Hero, c *Class, options []string, shield bool, id, nam
 	return a
 }
 
+// suits tells how well a piece of gear suits a hero.
+func (s *Sheet) suits(c *Class, g Gear, shield bool) Kit {
+	k, w, a := Kit{Gear: g}, rules.Weapons[g.ID], rules.Armor[g.ID]
+	needs := "str"
+	if w.Ranged {
+		needs = "dex"
+	}
+	switch {
+	case a.Name != "" && !slices.Contains(c.Wears, a.Kind):
+		k.Off = "Your class is not trained to wear this."
+	case s.Scores["str"] < a.Str:
+		k.Note = "Too heavy for you, so you walk two squares less."
+	case a.Noisy:
+		k.Note = "It is noisy, so sneaking is harder."
+	case w.Two && shield:
+		k.Off = "It needs both hands. Take off your shield first."
+	case !c.masters(&w):
+		k.Note = "Your class is not trained with this, so it hits less often."
+	case w.Heavy && s.Scores[needs] < 13:
+		k.Note = "Too heavy for you, so it hits less often."
+	}
+	return k
+}
+
 // outfit fills in the attacks and what each piece of gear is good for.
 func (s *Sheet) outfit(h *Hero, options []string, shield bool) {
 	c := h.class()
 	s.fist = s.attack(h, &c, options, shield, "unarmed", rules.Weapons["unarmed"].Name)
 	for _, g := range h.Gear {
-		k := Kit{Gear: g}
-		if w, ok := rules.Weapons[g.ID]; !ok {
-			if a := rules.Armor[g.ID]; !slices.Contains(c.Wears, a.Kind) {
-				k.Off = "Your class is not trained to wear this."
-			} else if s.Scores["str"] < a.Str {
-				k.Note = "Too heavy for you, so you walk two squares less."
-			} else if a.Noisy {
-				k.Note = "It is noisy, so sneaking is harder."
-			}
-		} else if w.Two && shield {
-			k.Off = "It needs both hands. Take off your shield first."
-		} else {
-			a := s.attack(h, &c, options, shield, g.ID, g.Name)
-			if !c.masters(&w) {
-				k.Note = "Your class is not trained with this, so it hits less often."
-			} else if a.unwieldy {
-				k.Note = "Too heavy for you, so it hits less often."
-			}
+		k := s.suits(&c, g, shield)
+		if _, ok := rules.Weapons[g.ID]; ok && k.Off == "" {
 			k.On = len(s.Attacks) == 0
 			// Two of the same weapon are one choice in a fight.
-			if !slices.ContainsFunc(s.Attacks, func(b Attack) bool { return b.ID == a.ID }) {
-				s.Attacks = append(s.Attacks, a)
+			if !slices.ContainsFunc(s.Attacks, func(b Attack) bool { return b.ID == g.ID }) {
+				s.Attacks = append(s.Attacks, s.attack(h, &c, options, shield, g.ID, g.Name))
 			}
 		}
 		s.Kit = append(s.Kit, k)
 	}
-	if s.Attacks == nil {
-		s.Attacks = []Attack{s.fist}
+	if s.Attacks == nil || h.grappler() && h.Cls != "monk" {
+		s.Attacks = append(s.Attacks, s.fist)
 	}
 	if slices.Contains(options, "blade") && !shield {
 		w := rules.Weapons["greatsword"]
@@ -227,6 +240,91 @@ func (g *Party) equip(s *Seat, name string) error {
 	if !shield {
 		s.Effects.drop("magearmor")
 	}
+	return nil
+}
+
+// potionPrice is what a healing potion costs in gold.
+const potionPrice = 50
+
+// price is what a piece of gear costs in whole gold.
+func price(id string) float64 { return rules.Weapons[id].Cost + rules.Armor[id].Cost }
+
+// market reports whether the party is where it can buy and sell: the safe place where the adventure starts.
+func (g *Party) market() bool {
+	return g.Combat == nil && g.Camp == nil && g.Place == g.Adventure.Places[0].ID && g.Status == "playing"
+}
+
+// Ware is something for sale, and how well it suits the hero who looks at it.
+type Ware struct {
+	Kit
+	Price int `json:"price"`
+}
+
+func (g *Party) wares(h *Hero) (all []Ware) {
+	if !g.market() {
+		return nil
+	}
+	s, c := NewSheet(h, nil), h.class()
+	_, shield := h.worn()
+	for id, name := range gearNames {
+		if k := s.suits(&c, Gear{ID: id, Name: name}, shield); k.Off == "" || rules.Armor[id].Name == "" { // no armor that the hero cannot wear
+			all = append(all, Ware{k, max(1, int(math.Ceil(price(id))))})
+		}
+	}
+	bad := func(w Ware) int { // what suits the hero comes first
+		if w.Off != "" {
+			return 2
+		} else if w.Note != "" {
+			return 1
+		}
+		return 0
+	}
+	slices.SortFunc(all, func(a, b Ware) int { return cmp.Or(bad(a)-bad(b), a.Price-b.Price, strings.Compare(a.ID, b.ID)) })
+	return all
+}
+
+// trade buys or sells one thing. Gear sells for half its price.
+func (g *Party) trade(s *Seat, act Action) error {
+	h := s.Hero
+	if !g.market() {
+		return bad("There is no shop here.")
+	}
+	if act.Type == "sell" {
+		i := h.gear(act.Item, false)
+		if i < 0 {
+			return errNotOwned
+		}
+		gold := int(price(h.Gear[i].ID) / 2)
+		if gold == 0 {
+			return bad("Nobody pays gold for that.")
+		}
+		name, _, err := h.remove(h.Gear[i].Name)
+		if err != nil {
+			return err
+		}
+		h.Gold += gold
+		g.log(Entry{T: "event", Fresh: true, With: name, Text: g.tr("%s sells %s for %d gold.", "%s ngejual %s, dapet %d emas.", h.Name, name, gold)})
+		return nil
+	}
+	name, cost := "Healing potion", potionPrice
+	if act.Item != "potion" {
+		if name = gearNames[act.Item]; name == "" {
+			return bad("The shop does not have that.")
+		}
+		cost = max(1, int(math.Ceil(price(act.Item))))
+	}
+	if h.Gold < cost {
+		return bad("You do not have that much gold.")
+	}
+	if act.Item == "potion" {
+		h.Potions++
+	} else if h.full() {
+		return bad("Your pack is full.")
+	} else {
+		h.receive(name, act.Item)
+	}
+	h.Gold -= cost
+	g.log(Entry{T: "event", Fresh: true, With: name, Text: g.tr("%s buys %s for %d gold.", "%s beli %s, harganya %d emas.", h.Name, name, cost)})
 	return nil
 }
 

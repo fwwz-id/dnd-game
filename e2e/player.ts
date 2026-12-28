@@ -75,7 +75,7 @@ export class Player {
     const weapon = me.sheet.attacks.findIndex(a => Object.keys(board.aims[a.id] || {}).length);
     if ((turn.action || turn.attacks) && weapon >= 0) {
       await page.locator('.act8 button').first().click();
-      if (me.sheet.attacks.length > 1) await page.locator('.arms button').nth(weapon).click();
+      await page.locator('.arms button').nth(weapon).click();
       return page.locator('.yes .btn:not(.plain)').click();
     }
     const far = (a: number, b: number) => Math.max(Math.abs(a % 8 - b % 8), Math.abs((a >> 3) - (b >> 3)));

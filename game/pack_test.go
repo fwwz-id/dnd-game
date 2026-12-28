@@ -213,3 +213,114 @@ func TestHeroesFromBeforeGearLoad(t *testing.T) {
 		t.Errorf("%v: %+v", err, back.Everyone()[0].Hero.Gear)
 	}
 }
+
+func TestShop(t *testing.T) {
+	g := newGame("English", 0, hero(t, "human", "fighter", "soldier", 0))
+	s := g.Seats[0]
+	h := s.Hero
+	h.Gold = 20
+	if w := g.wares(h); len(w) < 45 || w[0].Off != "" || w[0].Price < 1 {
+		t.Fatalf("for sale: %v", w)
+	}
+	for _, act := range []Action{{Type: "buy", Item: "plate"}, {Type: "buy", Item: "unarmed"}, {Type: "buy", Item: "potion"}, {Type: "sell", Item: "Crown"}, {Type: "sell", Item: "Unarmed strike"}} {
+		if play(g, s, act, nil) == nil {
+			t.Errorf("%+v worked", act)
+		}
+	}
+	if err := play(g, s, Action{Type: "buy", Item: "glaive"}, nil); err != nil || h.Gold != 0 || h.gear("Glaive", false) < 0 {
+		t.Errorf("a glaive: %v, %d gold", err, h.Gold)
+	}
+	if err := play(g, s, Action{Type: "sell", Item: "Glaive"}, nil); err != nil || h.Gold != 10 || h.gear("Glaive", false) >= 0 {
+		t.Errorf("sold: %v, %d gold", err, h.Gold)
+	}
+	g.Place = g.Adventure.Places[1].ID
+	if play(g, s, Action{Type: "buy", Item: "club"}, nil) == nil || g.wares(h) != nil {
+		t.Error("a shop in the wild")
+	}
+}
+
+func TestNewGear(t *testing.T) {
+	h := hero(t, "human", "fighter", "soldier", 6500)
+	h.Gear = []Gear{{ID: "halberd", Name: "Halberd"}, {ID: "heavycrossbow", Name: "Heavy crossbow"}, {ID: "splint", Name: "Splint armor", On: true}}
+	g, f := arena(t, "ogre", at(4, 4), []int{at(4, 6)}, h)
+	s := g.Seats[0]
+	if sh := s.Sheet(); sh.AC < 17 || sh.Attacks[0].Range != 2 || !sh.noisy {
+		t.Errorf("%+v", sh)
+	}
+	if a, err := g.aim(s, f, s.Sheet().Attacks[0]); err != nil || a.Adv != 0 {
+		t.Errorf("two squares away with a halberd: %+v, %v", a, err)
+	}
+	if err := g.attack(s, Action{Weapon: "heavycrossbow"}); err != nil {
+		t.Fatal(err)
+	}
+	if g.attack(s, Action{Weapon: "heavycrossbow"}) == nil {
+		t.Error("loaded twice in one action")
+	}
+	g.Combat.Turn = &Turn{ID: s.ID, Action: 1}
+	if err := g.attack(s, Action{Weapon: "heavycrossbow"}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestGrips(t *testing.T) {
+	g, f := arena(t, "ogre", at(4, 5), []int{at(4, 6), at(3, 5)}, hero(t, "human", "fighter", "soldier", 2700), hero(t, "human", "rogue", "soldier", 0))
+	s := g.Seats[0]
+	grip := func(how, effect string) {
+		t.Helper()
+		for range 200 {
+			if f.Effects.has(effect) {
+				return
+			}
+			g.Combat.Turn = &Turn{ID: s.ID, Action: 1}
+			if err := g.attack(s, Action{Weapon: how}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Fatalf("%s never works", how)
+	}
+	grip("trip", "prone")
+	f.Effects = nil
+	grip("grab", "grappled")
+	if s.Hero.Choose("feat", []string{"grappler"}, false) != nil || !s.Hero.grappler() {
+		t.Error("no feat")
+	}
+	if a, _ := g.aim(s, f, s.Sheet().fist); a.Adv != 1 {
+		t.Error("a grappler gains nothing")
+	}
+	f.Effects[0].DC = 99
+	spot := g.Combat.Spots[f.ID]
+	if g.foeTurn(f); g.Combat.Spots[f.ID] != spot || !f.held(s) {
+		t.Error("walks off in a grip")
+	}
+	g.Combat.Spots[s.ID] = at(0, 9)
+	if g.foeTurn(f); f.held(s) {
+		t.Error("held from across the board")
+	}
+}
+
+func TestAbilityPoints(t *testing.T) {
+	h := hero(t, "human", "wizard", "sage", 2700)
+	was := NewSheet(h, nil).Scores
+	if n := was["int"] - h.Base["int"] - h.Bonus["int"]; n != 2 {
+		t.Errorf("+%d by itself", n)
+	}
+	if err := h.Choose("asi", []string{"con", "dex"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if s := NewSheet(h, nil).Scores; s["int"] != was["int"]-2 || s["con"] != was["con"]+1 || s["dex"] != was["dex"]+1 {
+		t.Errorf("%v after %v", s, was)
+	}
+	// A hero from before there was a choice keeps their points.
+	h = hero(t, "human", "wizard", "sage", 2700)
+	h.ASI = map[string]int{"con": 2}
+	if s := NewSheet(h, nil).Scores; s["con"] != h.Base["con"]+h.Bonus["con"]+2 {
+		t.Errorf("%v", s)
+	}
+	for _, id := range []string{"initiate-cleric", "initiate-druid", "initiate-wizard"} {
+		x := hero(t, "human", "fighter", "soldier", 0)
+		x.Lineage = id
+		if s := NewSeat(x, "x", "P"); len(s.Free) != 1 || len(s.Sheet().Cantrips) != 2 || s.Sheet().SpellHit < 1 {
+			t.Errorf("%s: %v %v", id, s.Free, s.Sheet().Cantrips)
+		}
+	}
+}
