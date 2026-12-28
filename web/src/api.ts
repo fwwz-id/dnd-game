@@ -29,7 +29,7 @@ export type Game = {
   /** The player's own group first. */
   groups: Group[]; roads: Road[] | null; at: number; /** Minutes walked since the last sleep. */ walked: number;
   code: string; title: string; status: 'playing' | 'won' | 'lost'; busy: boolean; stuck?: boolean; epilogue?: string; options?: string[]; rests?: { short: number; long: number };
-  seats: Seat[]; place: string; seen: string[]; cleared: string[]; log: Entry[]; combat: { foes: Foe[]; order: { id: string; hero: boolean }[]; at: number; round: number; turn: Turn | null; scene: string; map: string[]; spots: Record<string, number>; /** Squares full of thorns, by who keeps them there. */ spikes: Record<string, number[]> | null } | null; board?: Board | null; /** What the player can buy here. */ shop?: Ware[] | null;
+  seats: Seat[]; place: string; seen: string[]; cleared: string[]; log: Entry[]; combat: { foes: Foe[]; order: { id: string; hero: boolean }[]; at: number; round: number; turn: Turn | null; scene: string; map: string[]; spots: Record<string, number>; /** Squares full of thorns, by who keeps them there. */ spikes: Record<string, number[]> | null; zones?: Record<string, number[]> | null } | null; board?: Board | null; /** What the player can buy here. */ shop?: Ware[] | null;
   /** Whose turn it is outside a fight. Null when anyone may act. */
   turn?: { id: string; action: number } | null;
   /** A die the game is waiting for a player to roll. */
