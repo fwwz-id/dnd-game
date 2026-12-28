@@ -63,6 +63,7 @@ section>.wrap>.row:first-child{justify-content:space-between;margin-bottom:16px}
 .sticky{position:sticky;top:16px;align-self:start;text-align:center;line-height:1.3}.sticky .portrait{width:100%!important;height:auto!important;aspect-ratio:6/7;margin-bottom:10px}
 .steps{display:flex;gap:4px;overflow-x:auto;margin:12px 0 20px;padding-bottom:4px}
 .steps button{flex:none;min-height:44px;padding:6px 12px;border-radius:8px;font-weight:700;color:var(--soft)}.steps [aria-current]{background:var(--red);color:var(--on-red)}.steps .ok{color:var(--good)}
+.points{display:grid;gap:8px;margin:14px 0}
 .opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin:14px 0}
 .opt{display:grid;grid-template-columns:56px 1fr;gap:12px;align-items:start;width:100%;padding:10px;border-radius:var(--r);background:var(--card);box-shadow:var(--edge);line-height:1.3}
 .opt.text{display:block;padding:12px 14px}.opt strong{display:block;font-size:18px}.opt small{font-size:15px;color:var(--soft);display:block}

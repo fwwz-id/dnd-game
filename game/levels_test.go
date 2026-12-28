@@ -3,6 +3,7 @@ package game
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -10,10 +11,16 @@ import (
 func TestHighLevelFights(t *testing.T) {
 	classes, species := slices.Sorted(maps.Keys(rules.Classes)), slices.Sorted(maps.Keys(rules.Species))
 	foes := slices.DeleteFunc(slices.Clone(monsterKeys), func(id string) bool { return rules.Monsters[id].XP < 700 })
+	for _, level := range []int{6, 8, 10, 12, 14, 16, 18, 20} {
+		t.Run(strconv.Itoa(level), func(t *testing.T) { t.Parallel(); highFights(t, level, foes, classes, species) })
+	}
+}
+
+func highFights(t *testing.T, level int, foes, classes, species []string) {
 	fights, wins := 0, 0
-	for _, level := range []int{6, 8, 10} {
+	{
 		for i, monster := range foes {
-			if rules.Monsters[monster].XP > 4*budget[level] {
+			if rules.Monsters[monster].XP > 4*budget[level] || level > 10 && rules.Monsters[monster].XP < budget[level]/2 {
 				continue
 			}
 			var party []*Hero
@@ -65,13 +72,6 @@ func TestTablesReachLevelTwenty(t *testing.T) {
 	}
 }
 
-func b2i(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // A hero whose player never chose keeps everything on a new level.
 func TestLevelsOnlyAdd(t *testing.T) {
 	for _, cls := range slices.Sorted(maps.Keys(rules.Classes)) {
@@ -79,6 +79,12 @@ func TestLevelsOnlyAdd(t *testing.T) {
 		was, sh := h.magic(), NewSheet(h, nil)
 		h.gainXP(rules.XPFor[10])
 		now := NewSheet(h, nil)
+		h.gainXP(rules.XPFor[20])
+		for k, v := range NewSheet(h, nil).Scores {
+			if v < now.Scores[k] || v > 25 {
+				t.Errorf("%s at 20: %s %d", cls, k, v)
+			}
+		}
 		for _, id := range was {
 			if !slices.Contains(h.magic(), id) {
 				t.Errorf("%s forgets %s", cls, id)

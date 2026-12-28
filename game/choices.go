@@ -65,6 +65,15 @@ func spellsBy(levels map[int][]string, level int) (ids []string) {
 // feat is the talent that every hero picks at level 4.
 var feat = Choice{ID: "feat", Name: "Feat", Pick: map[int]int{4: 1}, From: []string{"scores", "grappler"}}
 
+// The last gift of every class, and the ability that it raises above what mortals can reach.
+var (
+	boon  = Choice{ID: "boon", Name: "Epic Boon", Pick: map[int]int{19: 1}, From: []string{"offense", "prowess", "fate", "travel", "night", "truesight"}}
+	boost = Choice{ID: "boost", Name: "One more ability point", Pick: map[int]int{19: 1}}
+)
+
+// gifts are the choices whose spells need no slot once a day.
+var gifts = []string{"intervention", "arcanum6", "arcanum7", "arcanum8", "arcanum9", "signature"}
+
 func (h *Hero) grappler() bool { return h.Level >= 4 && h.decide(feat)[0] == "grappler" }
 
 // raises is the levels that bring two more ability points.
@@ -120,6 +129,7 @@ func (h *Hero) choices() (list []Choice) {
 		}
 		list = append(list, feat, Choice{ID: "asi", Name: "Ability points", Pick: map[int]int{4: n}})
 	}
+	list = append(list, boon, boost)
 	return slices.DeleteFunc(list, func(x Choice) bool { return upTo(x.Pick, h.Level) == 0 })
 }
 
@@ -165,6 +175,26 @@ func (h *Hero) offer(x Choice) []string {
 			}
 		}
 		return from
+	case "boon":
+		if c.Cantrips > 0 {
+			return append([]string{"recall"}, x.From...)
+		} else if c.Cast != "" {
+			return append(slices.Clone(x.From), "recall")
+		}
+		return x.From
+	case "boost":
+		return slices.DeleteFunc(slices.Clone(c.Prime), func(k string) bool {
+			return h.has("offense") && k != "str" && k != "dex" || h.has("recall") && k != "int" && k != "wis" && k != "cha"
+		})
+	case "arcanum6", "arcanum7", "arcanum8", "arcanum9", "mastery", "mastery2", "signature":
+		l := map[string]int{"mastery": 1, "mastery2": 2, "signature": 3}[x.ID]
+		if l == 0 {
+			l = int(x.ID[7] - '0')
+		}
+		return slices.DeleteFunc(union(x.From, spellsFor(h.Cls, l)), func(id string) bool {
+			sp := rules.Spells[id]
+			return sp.Kind == "reaction" || l < 3 && (sp.Bonus || sp.Slow)
+		})
 	case "discoveries", "intervention":
 		lists := []string{"cleric"}
 		if x.ID == "discoveries" {
@@ -176,9 +206,12 @@ func (h *Hero) offer(x Choice) []string {
 				from = union(from, spellsFor(cls, l))
 			}
 		}
+		if h.is("cleric", 20) {
+			from = append(from, "wish")
+		}
 		return slices.DeleteFunc(union(x.From, from), func(id string) bool {
 			sp := rules.Spells[id]
-			return slices.Contains(c.Always[1], id) || x.ID == "discoveries" && slices.Contains(sp.Classes, h.Cls) || x.ID == "intervention" && (sp.Level == 0 || sp.Level > 5 || sp.Kind == "reaction")
+			return slices.Contains(c.Always[1], id) || x.ID == "discoveries" && slices.Contains(sp.Classes, h.Cls) || x.ID == "intervention" && (sp.Level == 0 || sp.Level > 5 && !(id == "wish" && h.Level >= 20) || sp.Kind == "reaction")
 		})
 	case "expertise":
 		return slices.DeleteFunc(byClass(h.trained()), func(id string) bool { return x.From != nil && !slices.Contains(x.From, id) })
@@ -244,7 +277,7 @@ func (h *Hero) decide(x Choice) []string {
 // picks is what a hero has for a choice: the player's own picks, and the best of the rest.
 func (h *Hero) picks(id string) []string {
 	list := rules.Classes[h.Cls].Choices
-	if slices.Contains([]string{"cantrips", "spells", "asi"}, id) {
+	if slices.Contains([]string{"cantrips", "spells", "asi", "boon", "boost"}, id) {
 		list = h.choices()
 	}
 	for _, x := range list {
@@ -266,7 +299,7 @@ func (h *Hero) options() (ids []string) {
 			ids = append(ids, h.decide(x)...)
 		}
 	}
-	return ids
+	return append(ids, h.decide(boon)...)
 }
 
 func (h *Hero) has(option string) bool { return slices.Contains(h.options(), option) }
@@ -295,6 +328,31 @@ func (h *Hero) die(from int, levels ...int) int {
 	return from
 }
 
+// twists is how many tricks fit on one blow.
+func (h *Hero) twists() int {
+	if h.is("barbarian", 17) || h.is("rogue", 11) {
+		return 2
+	}
+	return 1
+}
+
+// brutality is the dice of a Brutal Strike, and prey those of Hunter’s Mark.
+func (h *Hero) brutality() string { return upTo(map[int]string{1: "1d10", 17: "2d10"}, h.Level) }
+func (h *Hero) prey() string {
+	if h.is("ranger", 20) {
+		return "1d10"
+	}
+	return "1d6"
+}
+
+// divine is what holy or wild power adds to a weapon.
+func (h *Hero) divine() string {
+	if h.is("cleric", 14) || h.is("druid", 15) {
+		return "2d8"
+	}
+	return "1d8"
+}
+
 func (h *Hero) martialDie() int { return h.die(6, 5, 11, 17) }
 
 // muse is the die of Bardic Inspiration.
@@ -315,7 +373,10 @@ func (h *Hero) class() Class {
 
 // given is the spells that a hero always has, on top of the ones they pick.
 func (h *Hero) given() []string {
-	ids := append(spellsBy(rules.Classes[h.Cls].Always, h.Level), h.picks("discoveries")...)
+	ids := spellsBy(rules.Classes[h.Cls].Always, h.Level)
+	for _, id := range []string{"discoveries", "mastery", "mastery2", "signature"} {
+		ids = append(ids, h.picks(id)...)
+	}
 	for _, id := range h.options() {
 		ids = append(append(ids, spellsBy(rules.Options[id].Always, h.Level)...), rules.Options[id].AtWill...)
 	}
@@ -323,7 +384,8 @@ func (h *Hero) given() []string {
 }
 
 func (h *Hero) atWill(spell string) bool {
-	return slices.ContainsFunc(h.options(), func(id string) bool { return slices.Contains(rules.Options[id].AtWill, spell) })
+	return slices.Contains(h.picks("mastery"), spell) || slices.Contains(h.picks("mastery2"), spell) ||
+		slices.ContainsFunc(h.options(), func(id string) bool { return slices.Contains(rules.Options[id].AtWill, spell) })
 }
 
 // learn keeps the magic that the player or the game picked, so that a later level only adds to it.

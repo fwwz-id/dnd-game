@@ -50,7 +50,7 @@ func cast(t *testing.T, g *Party, s *Seat, act Action) {
 func curse(t *testing.T, g *Party, s *Seat, f *Foe, spell string) {
 	t.Helper()
 	for range 200 {
-		s.Slots = []int{9, 9, 9, 9, 9}
+		s.Slots = slices.Repeat([]int{9}, 9)
 		if cast(t, g, s, Action{Spell: spell, Target: f.ID}); f.Effects.has(rules.Spells[spell].Effect) {
 			return
 		}
@@ -78,11 +78,12 @@ func TestEverySpellIsSound(t *testing.T) {
 
 // Any mix of spells must be playable, also the ones that no hero starts with.
 func TestRandomSpellsInFights(t *testing.T) {
-	for n := range 240 {
+	t.Parallel()
+	for n := range 320 {
 		cls := []string{"bard", "cleric", "druid", "paladin", "ranger", "sorcerer", "warlock", "wizard"}[n%8]
 		var party []*Hero
 		for range 2 {
-			h := hero(t, "tiefling", cls, "soldier", rules.XPFor[[]int{1, 3, 5, 9, 10}[n%5]])
+			h := hero(t, "tiefling", cls, "soldier", rules.XPFor[[]int{1, 3, 5, 9, 13, 17, 20}[n%7]])
 			for _, x := range h.choices() {
 				from := slices.Clone(h.offer(x))
 				rand.Shuffle(len(from), func(i, j int) { from[i], from[j] = from[j], from[i] })

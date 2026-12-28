@@ -323,7 +323,7 @@ func (g *Party) meet() {
 		}
 		if c := g.Combat; c != nil {
 			for _, s := range late {
-				c.Order = append(c.Order, Order{s.ID, true, 0}) // they act at the end of the round
+				c.Order = append(c.Order, Order{ID: s.ID, Hero: true}) // they act at the end of the round
 			}
 		}
 		g.Seats, g.Seen = append(g.Seats, o.Seats...), union(g.Seen, o.Seen)
