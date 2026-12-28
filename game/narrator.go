@@ -155,7 +155,7 @@ func (g *Party) userPrompt(now string) string {
 		b.WriteString(p.Desc + "\n")
 	}
 	fmt.Fprintf(b, "Place: %s [id %s]. Reachable: %s.\nPlaces visited: %s. Dangers dealt with at: %s.\n", p.Name, p.ID, cmp.Or(strings.Join(roads, ", "), "nowhere until the fight ends"), strings.Join(g.Seen, ", "), cmp.Or(strings.Join(g.Cleared, ", "), "none"))
-	if prep := g.prepared(); prep != nil {
+	if prep := g.prepared(); prep != nil && g.Combat == nil {
 		fmt.Fprintf(b, "Prepared encounter here, not yet triggered: %s.\n", foeList(prep, func(f Group) string { return fmt.Sprintf("%d %s", f.Count, f.label()) }))
 	} else {
 		b.WriteString("No prepared encounter is waiting here.\n")
@@ -276,8 +276,10 @@ func (g *Party) tools(actor *Seat) []Tool {
 					out = append(out, e.Text)
 				}
 			}
-			if g.Combat == nil {
+			if c := g.Combat; c == nil {
 				out = append(out, "No fight is going on.")
+			} else if next := g.Acting(); next != nil {
+				out = append(out, fmt.Sprintf("Fight, round %d. Next to act: %s.", c.Round, next.Hero.Name))
 			}
 			return strings.TrimSpace(strings.Join(out, "\n")), nil
 		}

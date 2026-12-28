@@ -499,3 +499,23 @@ func TestCasualIndonesian(t *testing.T) {
 		}
 	}
 }
+
+func TestNarratorKnowsTheFightHasStarted(t *testing.T) {
+	g := newGame("English", 0, hero(t, "elf", "ranger", "criminal", 0), hero(t, "dwarf", "fighter", "soldier", 0))
+	g.Place = "road"
+	if !strings.Contains(g.userPrompt(""), "not yet triggered") {
+		t.Error("the waiting encounter is missing")
+	}
+	tools := g.tools(g.Seats[0])
+	i := slices.IndexFunc(tools, func(t Tool) bool { return t.Name == "start_fight" })
+	out, err := tools[i].Run([]byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Combat == nil || !strings.Contains(out, "Next to act: "+g.Acting().Hero.Name) {
+		t.Errorf("the narrator does not hear who is next: %s", out)
+	}
+	if strings.Contains(g.userPrompt(""), "not yet triggered") {
+		t.Error("the encounter waits and fights at the same time")
+	}
+}
