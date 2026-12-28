@@ -458,7 +458,13 @@ func (g *Party) aim(s *Seat, f *Foe, a Attack) (Aim, error) {
 		return Aim{}, bad("You cannot see that foe from here.")
 	}
 	near, shot, has := n <= 1, a.Range > 1 && (a.Ranged || n > max(1, a.reach)), f.Effects.has
-	plus := has(helpless...) || has("outlined", "restrained", "exposed", "blinded") || slices.ContainsFunc(f.Effects, func(e Effect) bool { return e.ID == "vexed" && e.Src == s.ID }) ||
+	mine := func(id string) bool {
+		return slices.ContainsFunc(f.Effects, func(e Effect) bool { return e.ID == id && e.Src == s.ID })
+	}
+	if slices.ContainsFunc(f.Effects, func(e Effect) bool { return e.ID == "sundered" && e.Src != s.ID }) {
+		cover -= 5
+	}
+	plus := has(helpless...) || s.Effects.has("foresight") || mine("marked") && s.Hero.is("ranger", 17) || has("dancing", "outlined", "restrained", "exposed", "blinded") || mine("vexed") ||
 		(a.pack && g.beside(to, s)) || (has("prone") && near) || f.helped(s) ||
 		s.Effects.has("hidden", "steady", "invisible", "unseen") || (s.Effects.has("reckless") && a.Ability == "str") || (a.spell && s.Effects.has("sorcery")) || (f.held(s) && s.Hero.grappler())
 	minus := a.unwieldy || s.Effects.has("poisoned", "scared", "restrained", "prone") || (s.Effects.has("grappled") && !s.heldBy(f)) || (has("prone") && !near) || n > a.Range || (shot && g.pressed(true, from))
@@ -792,11 +798,29 @@ func (g *Party) chase(f *Foe, steps int) (map[int]way, int) {
 }
 
 // shake ends what a foe gets over at the end of its turn.
-func (f *Foe) shake() {
+func (g *Party) shake(f *Foe) {
+	gone := f.Effects.has("banished")
+	defer func() {
+		if gone && !f.Effects.has("banished") {
+			g.put(f.ID, g.Combat.Spots[f.ID])
+			g.event("", "%s is back in this world.", "%s balik ke dunia ini.", f.Name)
+		}
+	}()
+	if x := f.Effects.find("restrained"); x != nil && x.Spell == "flesh-to-stone" && !f.save("con", x.DC) {
+		if x.N++; x.N >= 3 {
+			x.ID = "petrified"
+			g.event("good", "%s turns to stone.", "%s berubah jadi batu.", f.Name)
+		}
+	}
 	f.Effects = slices.DeleteFunc(f.Effects, func(e Effect) bool {
 		sp, out := rules.Spells[e.Spell], slices.Contains(helpless, e.ID)
-		if e.ID == "grappled" {
+		switch {
+		case e.ID == "grappled":
 			return f.save(f.wriggle(), e.DC)
+		case e.Spell == "flesh-to-stone":
+			return false
+		case e.Save != "":
+			return f.save(e.Save, e.DC)
 		}
 		return e.Once && (out || e.ID == "blinded") || (sp.Shake || out) && f.save(cmp.Or(sp.Save, "wis"), cmp.Or(e.DC, 10))
 	})
@@ -823,13 +847,22 @@ func (g *Party) foeTurn(f *Foe) {
 		s, err := g.Seat(e.Src)
 		return e.ID == "grappled" && (err != nil || s.HP <= 0 || s.Effects.has(helpless...) || apart(at[s.ID], at[f.ID]) > 1)
 	})
-	defer f.shake()
+	defer g.shake(f)
 	if m.Regen > 0 && !f.Effects.has("scorched") && f.HP < f.Max && !solo {
 		f.HP = min(f.Max, f.HP+m.Regen)
 		g.event("", "The wounds of %s close again. Fire or acid would stop that.", "Luka %s nutup lagi. Api atau asam bisa ngehentiin itu.", f.Name)
 	}
 	f.Effects.drop("scorched")
 	if g.linger(f) || !f.alive() {
+		return
+	}
+	if x := f.Effects.find("banished"); x != nil {
+		if s, err := g.Seat(x.Src); err == nil && d(4) == 1 && !slices.ContainsFunc(g.Combat.living(), func(o *Foe) bool { return !o.Effects.has("banished") }) { // nobody else is left, so the fight must go on
+			g.endConc(s)
+			g.event("", "%s is back in this world.", "%s balik ke dunia ini.", f.Name)
+		} else {
+			g.event("", "%s cannot act.", "%s nggak bisa ngapa-ngapain.", f.Name)
+		}
 		return
 	}
 	if how := d(10); f.Effects.has("dominated") || f.Effects.has("confused") && how <= 8 {
@@ -860,14 +893,7 @@ func (g *Party) foeTurn(f *Foe) {
 		g.walk(f.ID, ways, to, true, f.alive) // a hit would end the fear, so nobody strikes after them
 		return
 	}
-	if x := f.Effects.find("banished"); x != nil && d(4) == 1 && !slices.ContainsFunc(g.Combat.living(), func(o *Foe) bool { return !o.Effects.has("banished") }) {
-		if s, err := g.Seat(x.Src); err == nil { // nobody else is left, so the fight must go on
-			g.endConc(s)
-			g.event("", "%s is back in this world.", "%s balik ke dunia ini.", f.Name)
-		}
-		return
-	}
-	if f.Effects.has("laughing", "dazzled", "banished") || f.Effects.has(helpless...) {
+	if f.Effects.has("laughing", "dazzled") || f.Effects.has(helpless...) {
 		g.event("", "%s cannot act.", "%s nggak bisa ngapa-ngapain.", f.Name)
 		return
 	}
@@ -890,12 +916,12 @@ func (g *Party) foeTurn(f *Foe) {
 	if f.Effects.has("sluggish") {
 		steps /= 2
 	}
-	if f.Effects.has("cowed") { // too scared to come closer
+	if f.Effects.has("cowed", "scared", "dancing", "dazed") { // it cannot come closer
 		steps = 0
 	}
 	defer func() {
-		f.Effects.drop("prone", "poisoned", "slowed")
-		if i := slices.IndexFunc(f.Effects, func(e Effect) bool { return e.ID == "restrained" }); i >= 0 && f.save("str", cmp.Or(f.Effects[i].DC, 10)) {
+		f.Effects.drop("prone", "poisoned", "slowed", "dazed")
+		if i := slices.IndexFunc(f.Effects, func(e Effect) bool { return e.ID == "restrained" && e.Spell != "flesh-to-stone" }); i >= 0 && f.save("str", cmp.Or(f.Effects[i].DC, 10)) {
 			f.Effects.drop("restrained")
 		}
 	}()
@@ -915,7 +941,7 @@ func (g *Party) foeTurn(f *Foe) {
 		}
 	}
 	count := m.Count
-	if solo || f.Effects.has("sluggish", "cowed") {
+	if solo || f.Effects.has("sluggish", "cowed", "dazed") {
 		count = 1
 	}
 	if m.Trick != nil {
@@ -991,7 +1017,7 @@ func (g *Party) breathe(f *Foe, ways map[int]way, walk func(map[int]way, int) bo
 	}
 	g.event("fight", "%s uses %s!", "%s pakai %s!", f.Name, b.Name)
 	for _, s := range g.prey() {
-		if best.hits(s.ID) {
+		if best.hits(s.ID) && !(b.Spell && g.globed(s)) {
 			g.blast(s, dmg, b.Save, b.DC, b.Type, b.Name, f.Name)
 		}
 	}
@@ -1004,7 +1030,7 @@ func (g *Party) trick(f *Foe, on ...*Seat) bool {
 	k, at := f.monster().Trick, g.Combat.Spots
 	on = slices.DeleteFunc(slices.Clone(on), func(s *Seat) bool {
 		_, seen := g.sight(at[f.ID], at[s.ID])
-		return !seen && !k.All || s.Effects.has(k.Does) && k.Does != "drained" || s.Effects.has("deaf") || apart(at[f.ID], at[s.ID]) > k.Range
+		return !seen && !k.All || s.Effects.has(k.Does) && k.Does != "drained" || s.Effects.has("deaf") || k.Spell && g.globed(s) || apart(at[f.ID], at[s.ID]) > k.Range
 	})
 	if !f.Breath || len(on) == 0 {
 		return false
@@ -1034,9 +1060,18 @@ func (g *Party) trick(f *Foe, on ...*Seat) bool {
 	return true
 }
 
+// globed reports whether a hero is safe from the spells of foes.
+func (g *Party) globed(s *Seat) bool {
+	return slices.ContainsFunc(g.Seats, func(x *Seat) bool { return x.Effects.has("globe") && g.touches(x, s, 2) == nil })
+}
+
 // counter lets a hero break a foe's spell with Counterspell.
 func (g *Party) counter(f *Foe) bool {
 	const id = "counterspell"
+	if f.Effects.has("befuddled") {
+		g.event("good", "%s forgets how the spell goes.", "%s lupa cara pakai mantranya.", f.Name)
+		return true
+	}
 	for _, s := range g.prey() {
 		if _, seen := g.sight(g.Combat.Spots[s.ID], g.Combat.Spots[f.ID]); !seen || !g.ready(s, id) {
 			continue
@@ -1068,6 +1103,10 @@ func (g *Party) linger(f *Foe) (sick bool) {
 		if f.alive() && s.guards(g, f) {
 			g.burn(s, f, s.Conc, s.Up)
 			f.Effects.add(Effect{ID: "slowed"})
+		}
+		if f.alive() && s.Effects.has("nimbus") && apart(g.Combat.Spots[s.ID], g.Combat.Spots[f.ID]) <= s.Hero.aura() {
+			sh := s.Sheet()
+			g.event("", "Holy light burns %s for %d damage.", "Cahaya suci ngebakar %s, %d damage.", f.Name, g.hurtFoe(f, sh.Prof+sh.Mods["cha"], "radiant"))
 		}
 	}
 	return sick
@@ -1111,15 +1150,17 @@ func (g *Party) guard(s *Seat) {
 
 // extra is the blow that a foe has left at the end of its turn, unless it is busy holding someone with magic.
 func (g *Party) extra(f *Foe) {
-	at := g.Combat.Spots
-	if !f.alive() || len(g.Seats) == 1 || slices.ContainsFunc(g.Seats, func(s *Seat) bool { return s.bound(f) }) {
+	at, x := g.Combat.Spots, f.monster().Extra
+	if !f.alive() || len(g.Seats) == 1 || f.Effects.has("dazed") || slices.ContainsFunc(g.Seats, func(s *Seat) bool { return s.bound(f) }) {
 		return
 	}
-	for _, s := range g.prey() {
-		if _, seen := g.sight(at[f.ID], at[s.ID]); seen {
-			g.event("fight", "%s uses %s!", "%s pakai %s!", f.Name, f.monster().Extra.Name)
-			g.foeStrike(f, s, *f.monster().Extra)
-			return
+	for range max(1, f.monster().Extras) {
+		for _, s := range g.prey() {
+			if _, seen := g.sight(at[f.ID], at[s.ID]); seen && f.alive() && apart(at[f.ID], at[s.ID]) <= x.Range {
+				g.event("fight", "%s uses %s!", "%s pakai %s!", f.Name, x.Name)
+				g.foeStrike(f, s, *x)
+				break
+			}
 		}
 	}
 }
@@ -1135,6 +1176,10 @@ func (g *Party) suffer(f *Foe, s *Seat, what string, dc, dmg int) {
 		return
 	}
 	charm := what == "lured"
+	if charm && s.Effects.has("mindblank") || (what == "scared" || what == "poisoned") && s.Effects.has("feast") {
+		g.event("good", "That has no hold on %s.", "Itu nggak mempan ke %s.", name)
+		return
+	}
 	if raging := s.Effects.has("rage") && s.Hero.is("barbarian", 6); (charm && (raging || g.guardian(s, 7) != nil)) || what == "scared" && (raging || s.Effects.has("heroism") || g.guardian(s, 10) != nil) || what == "poisoned" && s.Hero.is("druid", 10) {
 		g.event("good", "That has no hold on %s.", "Itu nggak mempan ke %s.", name)
 		return
@@ -1286,8 +1331,8 @@ func (g *Party) foeStrike(f *Foe, s *Seat, a Blow) {
 		a.Dmg = a.Held
 	}
 	fury := m.Fury == "own" && f.HP <= f.Max/2 || m.Fury == "theirs" && s.HP < s.maxHP()
-	r := d20(a.Hit, pack || held || fury || s.Effects.has("reckless", "restrained") || s.Effects.has(helpless...) || s.Effects.has("prone") && n <= 1,
-		s.Effects.has("dodge", "hidden", "blur", "invisible", "unseen") || s.Effects.has("prone") && n > 1 || (s.Effects.has("evilward") && f.monster().Unnatural) || f.Effects.has("restrained", "poisoned", "prone", "sapped", "blinded", "weakened", "cowed") || slices.ContainsFunc(s.Effects, func(e Effect) bool { return e.ID == "braced" && e.Src == f.ID }) || f.Effects.has("grappled") && !f.held(s) || n > a.Range || (a.Long > a.Range && g.pressed(false, from)), false)
+	r := d20(a.Hit, !(s.Hero.is("rogue", 18) && !s.Effects.has(idle...)) && (pack || held || fury || s.Effects.has("reckless", "restrained") || s.Effects.has(helpless...) || s.Effects.has("prone") && n <= 1),
+		s.Effects.has("foresight", "holyaura", "dodge", "hidden", "blur", "invisible", "unseen") || s.Effects.has("prone") && n > 1 || (s.Effects.has("evilward") && f.monster().Unnatural) || f.Effects.has("restrained", "poisoned", "prone", "sapped", "blinded", "weakened", "cowed", "scared", "dancing") || slices.ContainsFunc(s.Effects, func(e Effect) bool { return e.ID == "braced" && e.Src == f.ID }) || f.Effects.has("grappled") && !f.held(s) || n > a.Range || (a.Long > a.Range && g.pressed(false, from)), false)
 	f.Effects.drop("sapped")
 	r.Total -= f.bane()
 	far := ""
@@ -1339,10 +1384,10 @@ func (g *Party) foeStrike(f *Foe, s *Seat, a Blow) {
 	if !slices.Contains(g.Combat.Reacted, s.ID) && !s.Effects.has(idle...) {
 		was, less := hit, hit
 		switch {
-		case s.Hero.is("monk", 3) && slices.Contains([]string{"bludgeoning", "piercing", "slashing"}, a.Type):
+		case s.Hero.is("monk", 13) || s.Hero.is("monk", 3) && slices.Contains([]string{"bludgeoning", "piercing", "slashing"}, a.Type):
 			less = max(0, hit-d(10)-s.Sheet().Mods["dex"]-s.Hero.Level)
 			g.event("", "%s deflects the blow (−%d).", "%s nangkis serangannya (−%d).", s.Hero.Name, was-less)
-		case s.Hero.is("rogue", 5):
+		case s.Hero.is("rogue", 5), s.Hero.is("ranger", 15):
 			less /= 2
 			g.event("", "%s dodges most of the blow (−%d).", "%s ngelak dari sebagian besar serangan (−%d).", s.Hero.Name, was-less)
 		}
@@ -1367,6 +1412,9 @@ func (g *Party) foeStrike(f *Foe, s *Seat, a Blow) {
 		if !f.alive() {
 			return
 		}
+	}
+	if x := s.Effects.find("holyaura"); x != nil && n <= 1 && f.monster().Unnatural && !f.Effects.has("blinded") && !f.save("con", x.DC) {
+		g.condition(f, Effect{ID: "blinded", Once: true})
 	}
 	if a.Pull > 0 && s.HP > 0 {
 		g.drag(s, from, a.Pull)
@@ -1466,6 +1514,9 @@ func (g *Party) board(s *Seat) *boardView {
 	}
 	if s.Effects.has("dragonbreath") {
 		v.Areas["exhale"] = g.areas(here, true, "cone", 0)
+	}
+	if s.Hero.has("travel") {
+		v.Areas["blinksteps"] = g.areas(here, true, "step", 6)
 	}
 	if s.Hero.is("druid", 3) {
 		v.Areas["land"] = g.areas(here, true, "ball", 2)

@@ -28,7 +28,7 @@ func TestMonstersAreSound(t *testing.T) {
 				t.Errorf("%s: %+v", id, *b)
 			}
 		}
-		if k := m.Trick; k != nil && (k.Range < 1 || k.DC == 0 || !slices.Contains(does[1:], k.Does) || !slices.Contains(AbilityKeys, k.Save)) {
+		if k := m.Trick; k != nil && (k.Range < 1 || k.DC == 0 || k.Does == "" && k.Dmg == "" || !slices.Contains(does, k.Does) || !slices.Contains(AbilityKeys, k.Save)) {
 			t.Errorf("%s: %+v", id, *k)
 		}
 		if m.Opener != nil && m.Opener.Does == "" {

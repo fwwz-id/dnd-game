@@ -117,7 +117,7 @@ type Class struct {
 
 // Spell kinds: attack | save | missile | heal | ward | control | mark | story, and
 // smite (part of an attack), reaction (happens by itself), step (to another square),
-// push, heat, spikes, and zone (an area that hurts foes at the start of their turns).
+// push, heat, spikes, time, and zone (an area that hurts foes at the start of their turns).
 // Up is the extra dice per higher slot. Areas are a cone or a wave from the hero,
 // or a ball or cube further away.
 type Spell struct {
@@ -153,6 +153,8 @@ type Spell struct {
 	Evoked   bool     `json:"evoked"` // evocation magic of the wizards
 	Flat     bool     `json:"flat"`   // heals without the ability of the caster
 	Metal    bool     `json:"metal"`  // only for foes with metal on them
+	Spares   bool     `json:"spares"` // does not touch friends
+	Under    int      `json:"under"`  // works only on foes with this many HP or fewer
 	Range    int      `json:"range"`
 	Area     string   `json:"area"`
 	Size     int      `json:"size"`
@@ -160,7 +162,7 @@ type Spell struct {
 
 // hostile spells need a foe.
 func (s *Spell) hostile() bool {
-	return !slices.Contains([]string{"heal", "ward", "story", "step", "smite", "reaction"}, s.Kind)
+	return !slices.Contains([]string{"heal", "ward", "story", "step", "smite", "reaction", "time"}, s.Kind)
 }
 
 // more is some dice of the spell with those of a higher slot.
@@ -225,7 +227,9 @@ type Monster struct {
 	Unnatural bool     `json:"unnatural"` // undead, fiend or fey
 	Fortitude bool     `json:"fortitude"`
 	Opener    *Blow    `json:"opener"` // comes first, until the hero suffers from it
-	Extra     *Blow    `json:"extra"`  // once more each turn, from anywhere
+	Extra     *Blow    `json:"extra"`  // once more each turn
+	Extras    int      `json:"extras"` // how often, for more than once
+	Defies    int      `json:"defies"` // how often it shrugs off magic that would stop it
 	Trick     *Trick   `json:"trick"`
 	Fury      string   `json:"fury"`   // attacks better once "own" blood flows, or "theirs"
 	Parry     int      `json:"parry"`  // AC against one blow each round
@@ -515,6 +519,7 @@ type Attack struct {
 	reach        int                    // in squares, for more than one
 	pack         bool                   // better next to a friend, as a wolf
 	potent       bool                   // still hurts a little on a miss
+	seek         bool                   // rolls again after a miss
 	fix          func(v, sides int) int // changes the damage dice
 	rider        string
 	smite        int
@@ -603,6 +608,16 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	boosts := h.boosts()
 	for _, k := range AbilityKeys {
 		s.Scores[k] = min(20, h.Base[k]+h.Bonus[k]+boosts[k])
+	}
+	for _, k := range map[string][]string{"barbarian": {"str", "con"}, "monk": {"dex", "wis"}}[h.Cls] {
+		if h.Level >= 20 {
+			s.Scores[k] = min(25, s.Scores[k]+4)
+		}
+	}
+	for _, k := range h.picks("boost") {
+		s.Scores[k]++
+	}
+	for _, k := range AbilityKeys {
 		s.Mods[k] = mod(s.Scores[k])
 	}
 	con, form := s.Mods["con"], effects.form()
@@ -613,7 +628,7 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	}
 	for _, k := range AbilityKeys {
 		s.Saves[k] = s.Mods[k]
-		if slices.Contains(c.Saves, k) {
+		if slices.Contains(c.Saves, k) || h.is("monk", 14) || h.is("rogue", 15) && (k == "wis" || k == "cha") {
 			s.Saves[k] += prof
 		}
 	}
@@ -693,8 +708,10 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 			s.Free[id] = n
 		}
 	}
-	for _, id := range h.picks("intervention") {
-		s.Free[id]++
+	for _, x := range gifts {
+		for _, id := range h.picks(x) {
+			s.Free[id]++
+		}
 	}
 	s.Spells = h.picks("spells")
 	for _, id := range h.given() {
@@ -730,14 +747,18 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	if armor != nil && s.Scores["str"] < armor.Str {
 		s.Speed -= 2
 	}
-	if slices.Contains(s.Features, "Extra Attack") || slices.Contains(options, "thirsting") {
-		s.AttacksPerTurn = 2
+	for i, more := range [][]string{{"Extra Attack", "thirsting"}, {"Two Extra Attacks", "devouring"}, {"Three Extra Attacks"}} {
+		if slices.ContainsFunc(more, func(x string) bool { return slices.Contains(s.Features, x) || slices.Contains(options, x) }) {
+			s.AttacksPerTurn = 2 + i
+		}
 	}
 	if form != nil {
 		a := form.Attack
 		s.fist = Attack{ID: "form", Name: a.Name, Hit: a.Hit, Dmg: a.Dmg, Ability: "str", Type: a.Type, Mastery: "", Range: 1, Long: 1, pack: form.Pack}
 		s.AC, s.Speed, s.Attacks, s.AttacksPerTurn = form.AC, form.Speed/5, []Attack{s.fist}, max(1, form.Count)
-		s.Cantrips, s.Spells, s.Breath = nil, nil, ""
+		if s.Breath = ""; !h.is("druid", 18) { // Beast Spells
+			s.Cantrips, s.Spells = nil, nil
+		}
 	}
 	if x := effects.find("drained"); x != nil {
 		s.HPMax = max(1, s.HPMax-x.N)
@@ -769,8 +790,13 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	if effects.has("antidote") {
 		s.Resist = union(s.Resist, []string{"poison"})
 	}
-	if effects.has("faith") {
-		s.AC += 2
+	if x := effects.find("grove"); x != nil {
+		s.Resist = union(s.Resist, []string{x.Spell})
+	}
+	for _, id := range []string{"faith", "grove", "covered"} {
+		if effects.has(id) {
+			s.AC += 2
+		}
 	}
 	if effects.has("bond") {
 		s.AC++

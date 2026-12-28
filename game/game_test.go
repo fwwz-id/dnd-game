@@ -75,7 +75,7 @@ func press(g *Party, s *Seat) Action {
 	for _, a := range g.abilities(s) {
 		ready := a.Cost == "free" && (a.ID != "surge" || t.Action == 0) || a.Cost == "bonus" && t.Bonus > 0 || a.Cost == "action" && t.Action > 0
 		area, again := strings.CutPrefix(a.ID, "again:")
-		safe := !(slices.Contains([]string{"breath", "exhale", "land"}, a.ID) || again && rules.Spells[area].Area != "") || len(b.Areas[a.ID]) > 0
+		safe := !(slices.Contains([]string{"breath", "exhale", "land", "blinksteps"}, a.ID) || again && rules.Spells[area].Area != "") || len(b.Areas[a.ID]) > 0
 		walks := slices.Contains([]string{"dash", "disengage", "dodge", "help"}, a.ID)
 		if a.Left > 0 && a.Off == "" && ready && safe && (!walks || rand.IntN(20) == 0) && a.ID != "inspire" && !(a.ID == "layonhands" && s.HP >= sh.HPMax) {
 			acts = append(acts, Action{Type: "ability", ID: a.ID})
