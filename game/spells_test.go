@@ -11,8 +11,8 @@ import (
 func caster(t *testing.T, cls, monster string, spells ...string) (*Party, *Seat, *Foe) {
 	t.Helper()
 	xp := 900
-	if slices.ContainsFunc(spells, func(id string) bool { return rules.Spells[id].Level > 2 }) {
-		xp = 6500
+	for _, id := range spells {
+		xp = max(xp, rules.XPFor[max(3, 2*rules.Spells[id].Level-1)])
 	}
 	h := hero(t, "human", cls, "soldier", xp)
 	for _, id := range spells {
@@ -28,7 +28,7 @@ func caster(t *testing.T, cls, monster string, spells ...string) (*Party, *Seat,
 			t.Fatalf("a %s cannot learn %s", cls, id)
 		}
 	}
-	g.Seats[0].Slots = []int{9, 9, 9}[:max(2, len(g.Seats[0].Slots))]
+	g.Seats[0].Slots = slices.Repeat([]int{9}, max(2, len(g.Seats[0].Slots)))
 	return g, g.Seats[0], f
 }
 
@@ -50,7 +50,7 @@ func cast(t *testing.T, g *Party, s *Seat, act Action) {
 func curse(t *testing.T, g *Party, s *Seat, f *Foe, spell string) {
 	t.Helper()
 	for range 200 {
-		s.Slots = []int{9, 9}
+		s.Slots = []int{9, 9, 9, 9, 9}
 		if cast(t, g, s, Action{Spell: spell, Target: f.ID}); f.Effects.has(rules.Spells[spell].Effect) {
 			return
 		}
@@ -82,7 +82,7 @@ func TestRandomSpellsInFights(t *testing.T) {
 		cls := []string{"bard", "cleric", "druid", "paladin", "ranger", "sorcerer", "warlock", "wizard"}[n%8]
 		var party []*Hero
 		for range 2 {
-			h := hero(t, "tiefling", cls, "soldier", []int{0, 900, 6500}[n%3])
+			h := hero(t, "tiefling", cls, "soldier", rules.XPFor[[]int{1, 3, 5, 9, 10}[n%5]])
 			for _, x := range h.choices() {
 				from := slices.Clone(h.offer(x))
 				rand.Shuffle(len(from), func(i, j int) { from[i], from[j] = from[j], from[i] })
@@ -106,6 +106,15 @@ func TestRandomSpellsInFights(t *testing.T) {
 		}
 		if g.Combat != nil {
 			t.Errorf("%s: the fight never ends", cls)
+			for _, e := range g.Log[len(g.Log)-14:] {
+				t.Log(e.Text)
+			}
+			for _, x := range g.Seats {
+				t.Log(x.HP, x.Effects, x.Conc, g.Combat.Spots[x.ID])
+			}
+			for _, x := range g.Combat.living() {
+				t.Log(x.Name, x.HP, x.Effects, g.Combat.Spots[x.ID])
+			}
 		}
 		for _, e := range g.Log {
 			if strings.Contains(e.Text, "%!") {

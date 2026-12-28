@@ -88,29 +88,31 @@ type Armor struct {
 }
 
 type Class struct {
-	Name     string           `json:"name"`
-	HD       int              `json:"hd"`
-	Prime    []string         `json:"prime"`
-	Saves    []string         `json:"saves"`
-	Pick     int              `json:"pick"`
-	Skills   []string         `json:"skills"`
-	Martial  string           `json:"martial"` // the martial weapons they are trained with: all, light, or finesse, which includes light
-	Wears    []string         `json:"wears"`   // the kinds of armor they are trained with
-	Weapons  []string         `json:"weapons"` // what they start with, like armor and shield
-	Armor    string           `json:"armor"`
-	Shield   bool             `json:"shield"`
-	Items    []string         `json:"items"`
-	Gold     int              `json:"gold"`
-	Mastery  bool             `json:"mastery"`
-	Choices  []Choice         `json:"choices"`
-	Always   map[int][]string `json:"always"` // spells that come on top of the prepared ones
-	Cast     string           `json:"cast"`
-	Slots    [][]int          `json:"slots"`
-	Pact     bool             `json:"pact"`
-	Cantrips int              `json:"cantrips"`
-	Prepared []int            `json:"prepared"` // spells by level
-	Free     map[string]int   `json:"free"`
-	Features map[int][]string `json:"features"`
+	Name     string                 `json:"name"`
+	HD       int                    `json:"hd"`
+	Prime    []string               `json:"prime"`
+	Saves    []string               `json:"saves"`
+	Pick     int                    `json:"pick"`
+	Skills   []string               `json:"skills"`
+	Martial  string                 `json:"martial"` // the martial weapons they are trained with: all, light, or finesse, which includes light
+	Wears    []string               `json:"wears"`   // the kinds of armor they are trained with
+	Weapons  []string               `json:"weapons"` // what they start with, like armor and shield
+	Armor    string                 `json:"armor"`
+	Shield   bool                   `json:"shield"`
+	Items    []string               `json:"items"`
+	Gold     int                    `json:"gold"`
+	Mastery  bool                   `json:"mastery"`
+	Choices  []Choice               `json:"choices"`
+	Always   map[int][]string       `json:"always"` // spells that come on top of the prepared ones
+	Cast     string                 `json:"cast"`
+	Slots    [][]int                `json:"slots"`
+	Pact     bool                   `json:"pact"`
+	Cantrips int                    `json:"cantrips"`
+	Prepared []int                  `json:"prepared"` // spells by level
+	Free     map[string]map[int]int `json:"free"`     // spells without a slot each day, by level
+	Uses     map[string]map[int]int `json:"uses"`     // of its powers, by level
+	Raises   []int                  `json:"raises"`   // the levels with more ability points, see raises
+	Features map[int][]string       `json:"features"`
 }
 
 // Spell kinds: attack | save | missile | heal | ward | control | mark | story, and
@@ -137,6 +139,7 @@ type Spell struct {
 	Once     bool     `json:"once"`
 	Bonus    bool     `json:"bonus"`
 	Humanoid bool     `json:"humanoid"`
+	Kinds    []string `json:"kinds"` // only for monsters of these kinds
 	AddMod   bool     `json:"addMod"`
 	Drain    bool     `json:"drain"`
 	Rays     int      `json:"rays"`   // attacks, and one more per higher slot
@@ -147,6 +150,7 @@ type Spell struct {
 	Count    int      `json:"count"`  // foes, and one more per higher slot
 	Long     bool     `json:"long"`   // of use outside fights too
 	Slow     bool     `json:"slow"`   // takes minutes
+	Evoked   bool     `json:"evoked"` // evocation magic of the wizards
 	Flat     bool     `json:"flat"`   // heals without the ability of the caster
 	Metal    bool     `json:"metal"`  // only for foes with metal on them
 	Range    int      `json:"range"`
@@ -200,6 +204,7 @@ type Trick struct {
 	All   bool   `json:"all"`   // everyone hears it
 	Conc  bool   `json:"conc"`
 	Spell bool   `json:"spell"`
+	Quick bool   `json:"quick"` // leaves time for its attacks
 }
 
 type Monster struct {
@@ -222,18 +227,24 @@ type Monster struct {
 	Opener    *Blow    `json:"opener"` // comes first, until the hero suffers from it
 	Extra     *Blow    `json:"extra"`  // once more each turn, from anywhere
 	Trick     *Trick   `json:"trick"`
-	Fury      string   `json:"fury"`  // attacks better once "own" blood flows, or "theirs"
-	Parry     int      `json:"parry"` // AC against one blow each round
-	Swaps     bool     `json:"swaps"` // pulls a friend in front of itself
+	Fury      string   `json:"fury"`   // attacks better once "own" blood flows, or "theirs"
+	Parry     int      `json:"parry"`  // AC against one blow each round
+	Regen     int      `json:"regen"`  // HP back each turn, unless acid or fire hurt it
+	Warded    bool     `json:"warded"` // resists magic
+	Swaps     bool     `json:"swaps"`  // pulls a friend in front of itself
 	Immune    []string `json:"immune"`
 	Resist    []string `json:"resist"`
 	Weak      []string `json:"weak"`
 	Breath    *struct {
-		Name string `json:"name"`
-		DC   int    `json:"dc"`
-		Save string `json:"save"`
-		Dmg  string `json:"dmg"`
-		Type string `json:"type"`
+		Name  string `json:"name"`
+		DC    int    `json:"dc"`
+		Save  string `json:"save"`
+		Dmg   string `json:"dmg"`
+		Type  string `json:"type"`
+		Area  string `json:"area"`  // a cone when left out
+		Size  int    `json:"size"`  // in feet, and in squares once loaded
+		Ready int    `json:"ready"` // the d6 roll that brings it back, 5 when left out
+		Spell bool   `json:"spell"`
 	} `json:"breath"`
 }
 
@@ -283,6 +294,9 @@ func init() {
 		if m.Trick != nil {
 			m.Trick.Range /= 5
 		}
+		if b := m.Breath; b != nil {
+			b.Area, b.Size, b.Ready = cmp.Or(b.Area, "cone"), b.Size/5, cmp.Or(b.Ready, 5)
+		}
 		rules.Monsters[id] = m
 	}
 	for id, w := range rules.Weapons {
@@ -295,6 +309,14 @@ func init() {
 	}
 	skillKeys = slices.Sorted(maps.Keys(rules.Skills))
 	spellKeys = slices.Sorted(maps.Keys(rules.Spells))
+	for _, id := range spellKeys {
+		s := rules.Spells[id]
+		for _, cls := range s.Classes {
+			list := spellList[cls]
+			list[s.Level] = append(list[s.Level], id)
+			spellList[cls] = list
+		}
+	}
 	where := func(id string) int { return bytes.Index(rulesJSON, []byte(`"`+id+`": {"level"`)) }
 	for _, id := range spellKeys {
 		later[id] = where(id) >= where("dancing-lights")
@@ -359,14 +381,10 @@ func cut(s string, n int) string {
 
 func clamp(n, lo, hi int) int { return min(hi, max(lo, n)) }
 
-func spellsFor(cls string, level int) (ids []string) {
-	for _, id := range spellKeys {
-		if s := rules.Spells[id]; s.Level == level && slices.Contains(s.Classes, cls) {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
+// spellList is the spells of each class by level, in the order of their names.
+var spellList = map[string][10][]string{}
+
+func spellsFor(cls string, level int) []string { return slices.Clone(spellList[cls][level]) }
 
 // BuildHero turns untrusted player choices into a new level 1 hero.
 func BuildHero(c Hero) (*Hero, error) {
@@ -613,6 +631,9 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	}
 	options := h.options()
 	for _, id := range options {
+		if kind := upTo(rules.Options[id].Resist, h.Level); kind != "" {
+			s.Resist = union(s.Resist, []string{kind})
+		}
 		for _, k := range rules.Options[id].Wise {
 			s.Skills[k] += max(1, s.Mods["wis"])
 		}
@@ -667,7 +688,14 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	}
 	s.enchant(h, effects)
 	maps.Copy(s.Free, bg.Free)
-	maps.Copy(s.Free, c.Free)
+	for id, n := range c.Free {
+		if n := upTo(n, h.Level); n > 0 {
+			s.Free[id] = n
+		}
+	}
+	for _, id := range h.picks("intervention") {
+		s.Free[id]++
+	}
 	s.Spells = h.picks("spells")
 	for _, id := range h.given() {
 		if rules.Spells[id].Level == 0 {
@@ -681,9 +709,6 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 			s.Free[id]++
 		}
 	}
-	if h.is("paladin", 5) {
-		s.Free["find-steed"]++
-	}
 	s.Spells = union(s.Spells, slices.Sorted(maps.Keys(s.Free)))
 	if c.Slots != nil {
 		s.Slots = slices.Clone(c.Slots[h.Level])
@@ -696,19 +721,22 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 		s.Features = append(s.Features, c.Features[l]...)
 	}
 	s.Speed = cmp.Or(ln.Speed, sp.Speed, 30) / 5
-	if slices.Contains(s.Features, "Unarmored Movement") && armor == nil && !shield || slices.Contains(s.Features, "Fast Movement") {
+	if slices.Contains(s.Features, "Unarmored Movement") && armor == nil && !shield {
+		s.Speed += upTo(map[int]int{2: 2, 6: 3, 10: 4, 14: 5, 18: 6}, h.Level)
+	}
+	if slices.Contains(s.Features, "Fast Movement") || slices.Contains(s.Features, "Roving") {
 		s.Speed += 2
 	}
 	if armor != nil && s.Scores["str"] < armor.Str {
 		s.Speed -= 2
 	}
-	if slices.Contains(s.Features, "Extra Attack") {
+	if slices.Contains(s.Features, "Extra Attack") || slices.Contains(options, "thirsting") {
 		s.AttacksPerTurn = 2
 	}
 	if form != nil {
 		a := form.Attack
 		s.fist = Attack{ID: "form", Name: a.Name, Hit: a.Hit, Dmg: a.Dmg, Ability: "str", Type: a.Type, Mastery: "", Range: 1, Long: 1, pack: form.Pack}
-		s.AC, s.Speed, s.Attacks, s.AttacksPerTurn = form.AC, form.Speed/5, []Attack{s.fist}, 1
+		s.AC, s.Speed, s.Attacks, s.AttacksPerTurn = form.AC, form.Speed/5, []Attack{s.fist}, max(1, form.Count)
 		s.Cantrips, s.Spells, s.Breath = nil, nil, ""
 	}
 	if x := effects.find("drained"); x != nil {
@@ -725,6 +753,15 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	}
 	if effects.has("hasted") {
 		s.Speed, s.AC = 2*s.Speed, s.AC+2
+	}
+	if effects.has("stoneskin") {
+		s.Resist = union(s.Resist, []string{"bludgeoning", "piercing", "slashing"})
+	}
+	if effects.has("fireshield") {
+		s.Resist = union(s.Resist, []string{"cold", "fire"})
+	}
+	if effects.has("lifeward") {
+		s.Resist = union(s.Resist, []string{"necrotic"})
 	}
 	if effects.has("energyward") {
 		s.Resist = union(s.Resist, []string{"acid", "cold", "fire", "lightning", "thunder"})
@@ -764,9 +801,7 @@ func (s *Sheet) enchant(h *Hero, effects Effects) {
 		if better := s.SpellMod - s.Mods[a.Ability]; better > 0 {
 			a.Hit, a.Bonus = a.Hit+better, a.Bonus+better
 		}
-		if a.Dmg = "1d8"; h.Level >= 5 {
-			a.Dmg = "1d10"
-		}
+		a.Dmg = upTo(map[int]string{1: "1d8", 5: "1d10", 11: "1d12", 17: "2d6"}, h.Level)
 	}
 	if x := effects.find("magicweapon"); x != nil {
 		for i := range s.Attacks {
@@ -796,7 +831,7 @@ func (h *Hero) gainXP(xp int) (news []levelUp) {
 		h.Fresh = true
 		h.learn()
 		got := slices.Clone(c.Features[h.Level])
-		if h.Level == 4 {
+		if slices.Contains(h.class().raises(), h.Level) {
 			got = append(got, "+2 "+rules.Abilities[c.Prime[0]])
 		}
 		for _, id := range h.magic() {

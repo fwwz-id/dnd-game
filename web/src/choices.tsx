@@ -7,7 +7,7 @@ import { Button, Opt, Term, spellText } from './ui';
 /** The name of a skill, spell, animal or option, and what it does. */
 function about(id: string) {
   const score = ABILITIES[id.slice(0, 3) as Ability]; // str, or str2 for a second point
-  if (score && id.length < 5) return { name: <Term name={score} />, text: id.length > 3 ? t`Another +1` : '+1' };
+  if (score && /^...\d*$/.test(id)) return { name: <Term name={score} />, text: id.length > 3 ? t`Another +1` : '+1' };
   const sp = SPELLS[id], m = MONSTERS[id], o = OPTIONS[id];
   if (SKILLS[id]) return { name: <Term name={SKILLS[id][0]} />, text: help(SKILL_HELP[id]) };
   if (sp) return { name: sp.name, text: `${sp.level ? `${t`level ${sp.level}`}. ` : ''}${spellText(sp)}` };

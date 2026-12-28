@@ -41,7 +41,7 @@ func (e *Effects) drop(ids ...string) {
 var helpless = []string{"stunned", "paralyzed", "asleep"}
 
 // idle foes do nothing. The turned ones can still defend themselves.
-var idle = append([]string{"turned", "laughing", "lured", "dazzled", "weary"}, helpless...)
+var idle = append([]string{"turned", "laughing", "lured", "dazzled", "weary", "banished"}, helpless...)
 
 func (e Effects) find(id string) *Effect {
 	if i := slices.IndexFunc(e, func(x Effect) bool { return x.ID == id }); i >= 0 {
@@ -77,7 +77,8 @@ type Seat struct {
 	Dead        bool           `json:"dead"`
 	Inspiration bool           `json:"inspiration"`
 	Armed       bool           `json:"armed"`    // will use Heroic Inspiration on the next roll
-	Inspired    bool           `json:"inspired"` // holds a bardic d6
+	Inspired    bool           `json:"inspired"` // holds a bardic die
+	Muse        int            `json:"muse"`     // the size of that die
 	Rested      bool           `json:"rested"`   // slept and has not fought since
 	Manual      bool           `json:"manual"`   // taps to roll their own dice
 }
@@ -144,7 +145,15 @@ type Combat struct {
 	Spots   map[string]int   `json:"spots"`   // where everyone stands
 	Reacted []string         `json:"reacted"` // who has used their free attack this round
 	Spikes  map[string][]int `json:"spikes"`  // squares full of thorns, by who keeps them there
-	Zones   map[string][]int `json:"zones"`   // squares full of other magic, the same way
+	Fields  []Field          `json:"fields"`
+}
+
+// Field is squares full of magic that hurts foes.
+type Field struct {
+	By    string `json:"by"`
+	Spell string `json:"spell"`
+	Cells []int  `json:"cells"`
+	Up    int    `json:"up"`
 }
 
 func (c *Combat) living() (foes []*Foe) {
@@ -236,58 +245,26 @@ func (s *Seat) restore() {
 
 func freshUses(h *Hero, s *Sheet) map[string]int {
 	u := map[string]int{"dice": h.Level} // hit dice, for short rests
-	switch h.Cls {
-	case "barbarian":
-		u["rage"] = 2
-		if h.Level >= 3 {
-			u["rage"] = 3
+	for id, n := range rules.Classes[h.Cls].Uses {
+		if n := upTo(n, h.Level); n > 0 {
+			u[id] = n
 		}
-	case "fighter":
-		u["secondwind"] = 2
-		if h.Level >= 4 {
-			u["secondwind"] = 3
-		}
-		if h.Level >= 2 {
-			u["surge"] = 1
-		}
-	case "bard":
+	}
+	wis := max(1, s.Mods["wis"])
+	switch {
+	case h.Cls == "bard":
 		u["inspire"] = max(1, s.Mods["cha"])
-	case "paladin":
+	case h.Cls == "paladin":
 		u["layonhands"] = 5 * h.Level
-		if h.Level >= 2 {
-			u["smite"] = 1
-		}
-		if h.Level >= 3 {
-			u["channel"] = 2
-		}
-	case "druid":
-		if h.Level >= 2 {
-			u["wild"] = 2
-		}
-		if h.Level >= 5 {
-			u["resurgence"] = 1
-		}
-	case "warlock":
-		if h.Level >= 2 {
-			u["cunning"] = 1
-		}
-	case "sorcerer":
-		u["sorcery"] = 2
-		if h.Level >= 2 {
-			u["points"] = h.Level
-		}
-		if h.Level >= 5 {
-			u["restoration"] = 1
-		}
-	case "wizard":
-		u["recovery"] = 1
-	case "monk":
-		if h.Level >= 2 {
-			u["focus"], u["metabolism"] = h.Level, 1
-		}
-	case "cleric":
-		if h.Level >= 2 {
-			u["spark"] = 2
+	case h.is("sorcerer", 2):
+		u["points"] = h.Level
+	case h.is("warlock", 6):
+		u["luck"] = max(1, s.Mods["cha"])
+	case h.is("ranger", 10):
+		u["tireless"] = wis
+	case h.is("monk", 2):
+		if u["focus"] = h.Level; h.Level >= 6 {
+			u["whole"] = wis
 		}
 	}
 	if s.Breath != "" {
@@ -490,7 +467,7 @@ func (s *Seat) lift(r *Roll, need int) int {
 	if !s.Inspired || r.Total >= need {
 		return 0
 	}
-	b := d(6)
+	b := d(max(6, s.Muse))
 	r.Total, r.Bonus, s.Inspired = r.Total+b, r.Bonus+b, false
 	return b
 }
@@ -521,30 +498,65 @@ func (g *Party) check(s *Seat, skill string, dc int, why, mode string) (bool, er
 		r.Total, r.Bonus = r.Total+10, r.Bonus+10
 	}
 	if b := s.lift(r, r.DC); b > 0 {
-		extra = fmt.Sprintf(" with a bardic d6 (%d)", b)
+		extra = fmt.Sprintf(" with a bardic die (%d)", b)
 	}
 	if b := d(10); r.Total < r.DC && r.Total+b >= r.DC && s.Hero.is("fighter", 2) && s.Uses["secondwind"] > 0 {
 		s.Uses["secondwind"]--
 		r.Total, r.Bonus = r.Total+b, r.Bonus+b
 		extra += fmt.Sprintf(" with a Second Wind (%d)", b)
 	}
+	if sk, ok := rules.Skills[skill]; ok && sk[0] != "" && r.Pick < 10 && s.Hero.is("rogue", 7) && slices.Contains(sh.Trained, skill) { // Reliable Talent
+		r.Total += 10 - r.Pick
+	}
+	extra += s.luck(r)
 	r.OK = r.Total >= r.DC
 	// Players see the numbers as a card. The text of a roll is only for the narrator, so it stays in English.
 	g.log(Entry{T: "roll", Fresh: true, Who: s.Hero.Name, Roll: r, Text: fmt.Sprintf("%s rolls %s%s: %d against DC %d, %s.", s.Hero.Name, label, extra, r.Total, r.DC, result(r.OK))})
 	return r.OK, nil
 }
 
+// luck is what a fiend does for its warlock when a roll would fail.
+func (s *Seat) luck(r *Roll) string {
+	if s.Uses["luck"] == 0 || r.Total >= r.DC || r.Total+10 < r.DC {
+		return ""
+	}
+	s.Uses["luck"]--
+	b := d(10)
+	r.Total, r.Bonus = r.Total+b, r.Bonus+b
+	return fmt.Sprintf(" with a fiend’s luck (%d)", b)
+}
+
+// guardian is a paladin whose aura reaches a hero.
+func (g *Party) guardian(s *Seat, level int) *Seat {
+	for _, x := range g.standing() {
+		if x.Hero.is("paladin", level) && !x.Effects.has(helpless...) && (x == s || g.touches(x, s, 2) == nil) {
+			return x
+		}
+	}
+	return nil
+}
+
 func (g *Party) heroSave(s *Seat, ability string, dc int, why string, quiet bool) bool {
 	mental := ability == "int" || ability == "wis" || ability == "cha"
 	plus := (rules.Species[s.Hero.Species].MentalSaves && mental) || (ability == "wis" && s.Effects.has("beacon")) || (ability == "dex" && (s.Effects.has("dodge", "hasted") || (s.Hero.Cls == "barbarian" && s.Hero.Level >= 2))) || (ability == "str" && s.Effects.has("rage", "enlarged")) || (quiet && s.Hero.has("mind")) // quiet saves keep up concentration
 	minus, w := ability == "dex" && s.Effects.has("restrained"), Waiting{Label: rules.Abilities[ability] + " save", Why: why, Bonus: s.Sheet().Saves[ability] + s.blessing(), DC: dc}
+	if x := g.guardian(s, 6); x != nil {
+		w.Bonus += max(1, x.Sheet().Mods["cha"])
+	}
 	var r *Roll
 	if quiet {
 		r = s.roll(w.Bonus, plus, minus)
 	} else {
 		r = g.roll(s, w, plus, minus)
 	}
-	s.lift(r, dc)
+	r.DC = dc
+	if s.lift(r, dc); r.Total < dc && s.Uses["indomitable"] > 0 {
+		s.Uses["indomitable"]--
+		*r = *s.roll(w.Bonus+s.Hero.Level, plus, minus)
+		r.Label, r.Why, r.DC = w.Label, w.Why, dc
+		g.event("good", "%s refuses to give in and tries again (Indomitable).", "%s nggak mau nyerah dan nyoba lagi (Indomitable).", s.Hero.Name)
+	}
+	s.luck(r)
 	r.OK = r.Total >= dc && !((ability == "str" || ability == "dex") && s.Effects.has(helpless...))
 	if !quiet {
 		g.log(Entry{T: "roll", Fresh: true, Who: s.Hero.Name, Roll: r, Text: fmt.Sprintf("%s makes a %s: %d against DC %d, %s.", s.Hero.Name, r.Label, r.Total, dc, result(r.OK))})
@@ -559,7 +571,7 @@ func (f *Foe) resist(ability string, dc int, minus bool) bool {
 	if (ability == "str" || ability == "dex") && f.Effects.has(helpless...) {
 		return false
 	}
-	return d20(mod(f.monster().Abilities[slices.Index(AbilityKeys, ability)])-f.bane(), false, minus || ability == "dex" && f.Effects.has("restrained"), false).Total >= dc
+	return d20(mod(f.monster().Abilities[slices.Index(AbilityKeys, ability)])-f.bane(), f.monster().Warded, minus || ability == "dex" && f.Effects.has("restrained"), false).Total >= dc
 }
 
 // bane is what a cursed foe subtracts from its rolls.
@@ -610,6 +622,11 @@ func (g *Party) hurtHero(s *Seat, amount int, kind, source string) int {
 	s.Temp -= soaked
 	s.HP = max(0, s.HP-(amount-soaked))
 	s.Effects.drop("asleep")
+	if s.HP == 0 && s.Effects.has("deathward") {
+		s.Effects.drop("deathward")
+		s.HP = 1
+		g.event("good", "%s should fall, but the Death Ward holds: 1 HP.", "%s harusnya tumbang, tapi Death Ward nahan: 1 HP.", s.Hero.Name)
+	}
 	if s.HP == 0 && s.Uses["relentless"] > 0 {
 		s.Uses["relentless"] = 0
 		s.HP = 1
@@ -667,9 +684,12 @@ func (g *Party) endConc(s *Seat) {
 	}
 	if g.Combat != nil {
 		delete(g.Combat.Spikes, s.ID)
-		delete(g.Combat.Zones, s.ID)
+		g.Combat.Fields = slices.DeleteFunc(g.Combat.Fields, func(z Field) bool { return z.By == s.ID && rules.Spells[z.Spell].Conc })
 		for _, f := range g.Combat.Foes {
-			f.Effects = slices.DeleteFunc(f.Effects, mine)
+			gone := f.Effects.has("banished")
+			if f.Effects = slices.DeleteFunc(f.Effects, mine); gone && !f.Effects.has("banished") {
+				g.put(f.ID, g.Combat.Spots[f.ID]) // someone may stand there now
+			}
 		}
 	}
 }
@@ -692,7 +712,13 @@ func (g *Party) hurtFoe(f *Foe, amount int, kind string) int {
 		}
 	}
 	if amount > 0 {
-		f.Effects.drop("asleep", "turned", "dazzled")
+		if m.Regen > 0 && (kind == "fire" || kind == "acid") {
+			f.Effects.add(Effect{ID: "scorched"})
+		}
+		f.Effects.drop("asleep", "turned", "dazzled", "cowed")
+		if x := f.Effects.find("dominated"); x != nil && f.save("wis", x.DC) {
+			f.Effects.drop("dominated")
+		}
 		if x := f.Effects.find("laughing"); x != nil && (f.save("wis", x.DC) || f.save("wis", x.DC)) {
 			f.Effects.drop("laughing")
 		}
@@ -749,7 +775,7 @@ func (g *Party) startFight(groups []Group) error {
 	}
 	for _, s := range g.standing() {
 		first := d(20)
-		if s.Hero.is("fighter", 3) {
+		if s.Hero.is("fighter", 3) || s.Hero.is("barbarian", 7) {
 			first = max(first, d(20))
 		}
 		c.Order = append(c.Order, Order{s.ID, true, first + s.Sheet().Init})
@@ -801,6 +827,9 @@ func (g *Party) advance() {
 		if err != nil || s.Dead {
 			continue
 		}
+		if s.HP <= 0 && s.Effects.has("lifeward") {
+			g.event("good", "The aura of life wakes %s with %d HP.", "Aura kehidupan ngebangunin %s dengan %d HP.", s.Hero.Name, s.heal(1))
+		}
 		if s.HP <= 0 {
 			if !s.stable() {
 				g.deathSave(s)
@@ -816,6 +845,9 @@ func (g *Party) advance() {
 		}
 		if s.Effects.has("heroism") {
 			s.Temp = max(s.Temp, s.Sheet().Mods["cha"], 1)
+		}
+		if s.Hero.is("fighter", 10) {
+			s.Inspiration = true
 		}
 		c.Turn = &Turn{ID: s.ID, Action: 1, Bonus: 1, Steps: s.Sheet().Speed}
 		if s.Effects.has("hasted") {
@@ -851,6 +883,14 @@ func (g *Party) endTurn() {
 		if s := g.Acting(); s != nil && s.Effects.has("blink") && d(6) >= 4 {
 			s.Effects.add(Effect{ID: "away"})
 			g.event("good", "%s flickers out of this world until the next turn.", "%s ngilang dari dunia ini sampai giliran berikutnya.", s.Hero.Name)
+		}
+		if s := g.Acting(); s != nil {
+			if s.Hero.is("monk", 10) {
+				s.Effects.drop("poisoned", "scared")
+			}
+			if x := s.Effects.find("scared"); x != nil && g.heroSave(s, "wis", x.DC, g.tr("the fear", "rasa takut"), false) {
+				s.Effects.drop("scared")
+			}
 		}
 		g.Combat.Turn = nil
 		g.advance()
@@ -931,7 +971,7 @@ func (g *Party) endFight() {
 	g.Combat = nil
 	for _, s := range g.Seats {
 		s.Effects.drop("rage", "dodge", "reckless", "bless", "faith", "heroism", "hidden", "sorcery", "blur", "evilward", "dragonbreath", "sacred", "steady", "meta",
-			"beacon", "blink", "away", "hasted", "weary", "guardians", "trick", "grappled", "restrained", "prone", "poisoned", "stunned", "paralyzed", "asleep", "lured", "deaf",
+			"beacon", "blink", "away", "hasted", "weary", "guardians", "elementals", "fireshield", "antilife", "unseen", "trick", "grappled", "restrained", "prone", "poisoned", "stunned", "paralyzed", "asleep", "lured", "deaf", "scared", "braced",
 			"shield", "resistance", "shillelagh", "divinefavor", "swiftfeet", "sanctuary", "enlarged", "flameblade", "mirror", "jumping", "invisible", "trackless")
 		s.Conc, s.Temp = "", 0
 	}
@@ -1005,6 +1045,21 @@ func (g *Party) strike(s *Seat, f *Foe, a Attack) bool {
 	sh, t, m := s.Sheet(), cmp.Or(g.Combat.Turn, &Turn{}), f.monster() // a free attack comes outside the hero’s own turn
 	from, to := g.Combat.Spots[s.ID], g.Combat.Spots[f.ID]
 	aim, _ := g.aim(s, f, a)
+	ploy := "" // what a class does with this blow
+	if x := s.Effects.find("trick"); x != nil && !a.spell {
+		ploy = x.Src
+	}
+	brutal := (ploy == "forceful" || ploy == "hamstring") && s.Effects.has("reckless") && a.Ability == "str" && aim.Adv >= 0 && t.once("brutal")
+	if brutal {
+		aim.Adv = 0
+	}
+	if m := map[string]string{"m-push": "push", "m-sap": "sap", "m-slow": "slow"}[ploy]; m != "" && a.Mastery != "" {
+		a.Mastery = m
+	}
+	if a.ID == "unarmed" && s.Hero.is("monk", 6) && !slices.Contains(m.Weak, a.Type) {
+		a.Type = "force"
+	}
+	hid := s.Effects.has("hidden")
 	frozen := f.Effects.has(helpless...)
 	r := g.roll(s, Waiting{Label: a.Name, Why: g.tr("against %s", "melawan %s", f.Name), Bonus: a.Hit + s.blessing()},
 		aim.Adv > 0, aim.Adv < 0)
@@ -1053,19 +1108,29 @@ func (g *Party) strike(s *Seat, f *Foe, a Attack) bool {
 	}
 	dmg += a.Bonus
 	if s.Effects.has("rage") && a.Ability == "str" {
-		dmg += 2
+		dmg += s.Hero.anger()
 		if s.Hero.is("barbarian", 3) && s.Effects.has("reckless") && t.ID == s.ID && t.once("frenzy") {
-			extra("2d6", "frenzy")
+			extra(fmt.Sprintf("%dd6", s.Hero.anger()), "frenzy")
 		}
 	}
 	if !a.spell && f.HP < f.Max && s.Hero.has("colossus") && t.once("colossus") {
 		extra("1d8", "to a wounded foe")
 	}
+	if brutal {
+		extra("1d10", "brutal")
+	}
+	if !a.spell && (s.Hero.has("divine") || s.Hero.has("primal")) && t.once("divine") {
+		extra("1d8", "from their power")
+	}
+	if a.ID == "blade" && s.Hero.has("lifedrinker") && t.once("lifedrinker") {
+		extra("1d6", "drained")
+		s.heal(max(1, roll("1d8", false)+sh.Mods["con"]))
+	}
 	if !a.spell && s.Hero.Cls == "rogue" && !t.Sneak && (a.Finesse || a.Ranged) && (r.Adv > 0 || (r.Adv == 0 && g.beside(to, s))) {
 		t.Sneak = true
 		n := (s.Hero.Level + 1) / 2
-		if x := s.Effects.find("trick"); x != nil {
-			sly = x.Src
+		if ploy != "" {
+			sly = ploy
 			s.Effects.drop("trick")
 			n--
 		}
@@ -1106,6 +1171,9 @@ func (g *Party) strike(s *Seat, f *Foe, a Attack) bool {
 	}
 	if slices.ContainsFunc(f.Effects, func(e Effect) bool { return e.ID == "cursed" && e.Src == s.ID }) {
 		extra("1d8", "from the curse")
+	}
+	if s.Effects.has("elementals") && apart(from, to) <= 3 {
+		extra("2d8", "from the elementals")
 	}
 	r.Dmg = g.hurtFoe(f, dmg, a.Type)
 
@@ -1174,8 +1242,20 @@ func (g *Party) strike(s *Seat, f *Foe, a Attack) bool {
 		if f.alive() && !f.save("dex", 8+sh.Prof+sh.Mods["dex"]) {
 			g.condition(f, Effect{ID: "prone"})
 		}
+	case "stealth":
+		if hid && g.unseen(s) {
+			s.Effects.add(Effect{ID: "hidden"})
+		}
 	case "withdraw":
 		t.Steps, t.Free = t.Steps+sh.Speed/2, true
+	}
+	if brutal && f.alive() {
+		if ploy == "forceful" {
+			g.push(f, from, 3)
+		} else {
+			f.Effects.add(Effect{ID: "slowed"})
+			g.event("", "%s limps.", "%s jadi pincang.", f.Name)
+		}
 	}
 	if a.with != "" && f.alive() {
 		if with.Conc {
@@ -1247,9 +1327,16 @@ func (g *Party) strikeAgain(s *Seat, f *Foe, a Attack) {
 	g.strike(s, f, a)
 }
 
+// circled reports whether a druid gets this spell of their land without a slot.
+func (s *Seat) circled(id string) bool {
+	return s.Uses["circle"] > 0 && slices.ContainsFunc(s.Hero.picks("land"), func(land string) bool {
+		return slices.Contains(spellsBy(rules.Options[land].Always, s.Hero.Level), id)
+	})
+}
+
 func (s *Seat) canCast(id string) bool {
 	level := rules.Spells[id].Level
-	return level == 0 || s.Free[id] > 0 || s.Hero.atWill(id) || s.slotFor(level) > 0
+	return level == 0 || s.circled(id) || s.Free[id] > 0 || s.Hero.atWill(id) || s.slotFor(level) > 0
 }
 
 // slotFor finds the lowest free slot of at least this level, or 0.
@@ -1269,6 +1356,10 @@ func (s *Seat) paySlot(id string) (int, error) {
 	}
 	if s.Free[id] > 0 {
 		s.Free[id]--
+		return sp.Level, nil
+	}
+	if s.circled(id) {
+		s.Uses["circle"]--
 		return sp.Level, nil
 	}
 	l := s.slotFor(sp.Level)
@@ -1294,7 +1385,7 @@ func (g *Party) spendSpell(s *Seat, id string) error {
 }
 
 var conditionsID = map[string]string{"stunned": "bengong", "restrained": "terjerat", "outlined": "jadi bercahaya", "asleep": "ketiduran", "paralyzed": "nggak bisa gerak", "prone": "jatuh", "exposed": "lagi lengah", "turned": "ketakutan",
-	"baned": "kena kutukan", "blinded": "nggak bisa ngeliat", "laughing": "ketawa nggak berhenti", "haunted": "diteror bayangan", "weakened": "jadi lemah", "burning": "kebakar", "cursed": "kena kutukan", "afraid": "ketakutan", "dazzled": "bengong ngeliat cahaya", "sluggish": "jadi lambat banget"}
+	"baned": "kena kutukan", "blinded": "nggak bisa ngeliat", "laughing": "ketawa nggak berhenti", "haunted": "diteror bayangan", "weakened": "jadi lemah", "burning": "kebakar", "cursed": "kena kutukan", "afraid": "ketakutan", "dazzled": "bengong ngeliat cahaya", "sluggish": "jadi lambat banget", "banished": "ngilang dari dunia ini", "confused": "linglung", "dominated": "nurut sama musuhnya", "cowed": "gemetar ketakutan"}
 
 // cast reports whether the narrator should work out the effect.
 func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
@@ -1323,13 +1414,13 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 		return false, bad("You are too angry to cast spells.")
 	}
 	var t *Turn
-	meta, quick := s.meta(), false
+	meta, quick := s.metas(), false
 	if g.Combat != nil {
 		t = g.Combat.Turn
 		if act.again {
-			sp.Bonus, meta = sp.Again == "bonus", ""
+			sp.Bonus, meta = sp.Again == "bonus", nil
 		}
-		if quick = meta == "quickened" && !sp.Bonus && !t.Cast; quick {
+		if quick = slices.Contains(meta, "quickened") && !sp.Bonus && !t.Cast; quick {
 			sp.Bonus = true
 		}
 		if !sp.Bonus && t.Surged {
@@ -1342,7 +1433,7 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 		if !sp.Bonus && t.Action == 0 && !free {
 			return false, bad("You have used your action.")
 		}
-		if !act.again && sp.Level > 0 && t.Cast && s.Free[id] == 0 && !s.Hero.atWill(id) {
+		if !act.again && sp.Level > 0 && t.Cast && s.Free[id] == 0 && !s.circled(id) && !s.Hero.atWill(id) {
 			return false, bad("Only one spell slot per turn.")
 		}
 	}
@@ -1371,7 +1462,7 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 		err = bad("Choose a friend for this.")
 	case sp.Effect == "shillelagh" && sh.staff() == nil:
 		err = bad("You need a quarterstaff for this.")
-	case sp.Slow && !slices.ContainsFunc(g.Seats, func(x *Seat) bool { return !x.Dead && !x.Effects.has("prayed") }):
+	case sp.Slow && sp.Effect == "" && !slices.ContainsFunc(g.Seats, func(x *Seat) bool { return !x.Dead && !x.Effects.has("prayed") }):
 		err = bad("Everyone has already prayed today. Sleep first.")
 	case !sp.Party && !sp.Self:
 		err = g.touches(s, friend, sp.Range/5)
@@ -1379,7 +1470,7 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	slot, level := sp.Level > 0 && s.Free[id] == 0 && !s.Hero.atWill(id), sp.Level+s.Up
+	slot, level := sp.Level > 0 && s.Free[id] == 0 && !s.circled(id) && !s.Hero.atWill(id), sp.Level+s.Up
 	if !act.again {
 		if level, err = s.paySlot(id); err != nil {
 			return false, err
@@ -1390,17 +1481,18 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 		"quickened": quick, "empowered": sp.Dmg != "" && sp.hostile(), "heightened": sp.hostile() && sp.Save != "",
 		"careful": sp.Area != "" && sp.Kind == "save", "twinned": sp.Count == 1,
 	}
-	if fits[meta] {
-		s.Uses["points"] -= rules.Options[meta].Cost
-		s.Effects.drop("meta")
-		if meta == "twinned" {
-			up++
+	used := map[string]bool{}
+	for _, m := range meta {
+		if used[m] = fits[m]; fits[m] {
+			s.Uses["points"] -= rules.Options[m].Cost
+			s.Effects = slices.DeleteFunc(s.Effects, func(e Effect) bool { return e.ID == "meta" && e.Src == m })
 		}
-	} else {
-		meta = ""
+	}
+	if used["twinned"] {
+		up++
 	}
 	var fix func(v, sides int) int
-	if meta == "empowered" {
+	if used["empowered"] {
 		again := max(1, sh.Mods["cha"])
 		fix = func(v, sides int) int {
 			if again > 0 && v <= sides/2 {
@@ -1417,7 +1509,7 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 		} else if !act.again || sp.Again != "free" {
 			t.Action, t.Attacks = 0, 0
 		}
-		t.Cast = t.Cast || sp.Level > 0 && !act.again || meta == "quickened"
+		t.Cast = t.Cast || sp.Level > 0 && !act.again || used["quickened"]
 		t.once("cast:" + id)
 	}
 	if sp.Conc && !act.again {
@@ -1429,10 +1521,17 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 		dc++
 	}
 	dice := sp.Dmg
-	if sp.Level == 0 && s.Hero.Level >= 5 && !sp.Beams {
-		dice += "+" + sp.Dmg
+	if sp.Level == 0 && !sp.Beams && sp.Dmg != "" {
+		dice += strings.Repeat("+"+sp.Dmg, s.Hero.tier()-1)
 	}
 	dice = sp.more(dice, up)
+	more := 0 // damage from the caster's own gifts
+	if sp.Level == 0 && s.Hero.has("potent") {
+		more += sh.SpellMod
+	}
+	if sp.Evoked && s.Hero.is("wizard", 10) || sp.Type != "" && slices.Contains(s.Hero.picks("affinity"), sp.Type) {
+		more += sh.SpellMod
+	}
 	friends := func(n int) (who []*Seat) {
 		if !sp.Party {
 			return []*Seat{friend}
@@ -1506,18 +1605,22 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 		if sp.Rays > 0 {
 			beams = sp.Rays + up
 		}
-		if sp.Beams && s.Hero.Level >= 5 {
-			beams = 2
+		if sp.Beams {
+			beams = s.Hero.tier()
 		}
-		for range beams {
-			g.strikeAgain(s, target, a)
+		for i := range beams {
+			b := a
+			if i == 0 && id != "true-strike" {
+				b.Bonus += more
+			}
+			g.strikeAgain(s, target, b)
 		}
 		if id == "ice-knife" {
 			dmg := roll("2d6"+strings.Repeat("+1d6", up), false)
 			g.event("", "The ice bursts, and shards fly around.", "Esnya pecah, dan serpihannya terbang ke mana-mana.")
 			for i, f := range g.Combat.living() {
 				if apart(spot, g.Combat.Spots[f.ID]) <= 1 {
-					sear(f, dmg, i == 0 && meta == "heightened", false, "cold")
+					sear(f, dmg, i == 0 && used["heightened"], false, "cold")
 				}
 			}
 			for _, x := range g.standing() {
@@ -1528,13 +1631,16 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 		}
 	case "save":
 		g.event("", "%s casts %s (DC %d).", "%s pakai %s (DC %d).", name, sp.Name, dc)
-		dmg := rollWith(dice, false, fix)
+		dmg := rollWith(dice, false, fix) + more
 		for i, f := range caught(target) {
-			sear(f, dmg, i == 0 && meta == "heightened", sp.Half || potent, sp.Type)
+			sear(f, dmg, i == 0 && used["heightened"], sp.Half || potent, sp.Type)
 		}
 		spare := 0
-		if meta == "careful" {
+		if used["careful"] {
 			spare = max(1, sh.Mods["cha"])
+		}
+		if sp.Evoked && s.Hero.is("wizard", 6) { // Sculpt Spells
+			spare = 1 + level
 		}
 		for _, x := range g.standing() {
 			if area.hits(x.ID) {
@@ -1547,7 +1653,7 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 		}
 	case "missile":
 		n := 3 + up
-		dmg := roll(fmt.Sprintf("%dd4+%d", n, n), false)
+		dmg := roll(fmt.Sprintf("%dd4+%d", n, n), false) + more
 		g.event("", "%s’s %d magic missiles slam into %s for %d damage.", "%[2]d panah sihir %[1]s kena %[3]s, %[4]d damage.", name, n, target.Name, dmg)
 		g.hurtFoe(target, dmg, sp.Type)
 	case "heal":
@@ -1562,7 +1668,7 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 			g.At += 10
 		}
 		for _, x := range friends(len(g.Seats)) {
-			if sp.Slow { // a short rest in ten minutes, once a day
+			if sp.Slow && sp.Effect == "" { // a short rest in ten minutes, once a day
 				if x.Effects.has("prayed") {
 					continue
 				}
@@ -1581,6 +1687,9 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 			}
 			g.event("good", "%s casts %s. %s regains %d HP.", "%s pakai %s. HP %s pulih %d.", name, sp.Name, x.Hero.Name, x.heal(n+extra))
 		}
+		if slot && s.Hero.is("cleric", 6) && !(friend == s && !sp.Party) {
+			g.event("good", "The spell heals %s too: %d HP.", "Mantranya ikut mulihin %s: %d HP.", name, s.heal(2+level))
+		}
 	case "ward":
 		who := friends(3 + up)
 		if sp.Self {
@@ -1598,6 +1707,9 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 				continue
 			case "antidote":
 				x.Effects.drop("poisoned")
+			case "restored":
+				x.Effects.drop("poisoned", "drained", "paralyzed", "stunned", "lured")
+				continue
 			case "swiftfeet":
 				if t != nil {
 					t.Steps += sh.Speed
@@ -1635,9 +1747,11 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 		}
 		for _, f := range foes {
 			switch {
+			case sp.Kinds != nil && !slices.Contains(sp.Kinds, f.monster().Kind):
+				g.event("", "%s is no animal, so nothing happens.", "%s bukan hewan, jadi nggak ngaruh.", f.Name)
 			case sp.Humanoid && !f.monster().Humanoid:
 				g.event("", "%s is not humanoid, so nothing happens.", "%s bukan manusia atau sejenisnya, jadi nggak ngaruh.", f.Name)
-			case f.resist(sp.Save, dc, f == foes[0] && meta == "heightened"):
+			case f.resist(sp.Save, dc, f == foes[0] && used["heightened"]):
 				g.event("", "%s resists.", "%s berhasil nahan.", f.Name)
 				if sp.Effect == "weakened" {
 					f.Effects.add(Effect{ID: "sapped"})
@@ -1657,7 +1771,7 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 			return apart(from, g.Combat.Spots[b.ID]) - apart(from, g.Combat.Spots[a.ID])
 		})
 		for i, f := range foes {
-			if f.resist(sp.Save, dc, i == 0 && meta == "heightened") {
+			if f.resist(sp.Save, dc, i == 0 && used["heightened"]) {
 				g.event("", "%s resists.", "%s berhasil nahan.", f.Name)
 			} else {
 				g.push(f, from, 3)
@@ -1666,8 +1780,8 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 	case "heat":
 		target.Effects = slices.DeleteFunc(target.Effects, func(e Effect) bool { return e.ID == "heated" && e.Src == s.ID })
 		target.Effects.add(Effect{ID: "heated", Src: s.ID, Conc: true})
-		g.event("", "The metal on %s glows red-hot: %d damage.", "Logam di badan %s jadi merah membara: %d damage.", target.Name, g.hurtFoe(target, rollWith(dice, false, fix), sp.Type))
-		if target.alive() && !target.resist(sp.Save, dc, meta == "heightened") {
+		g.event("", "The metal on %s glows red-hot: %d damage.", "Logam di badan %s jadi merah membara: %d damage.", target.Name, g.hurtFoe(target, rollWith(dice, false, fix)+more, sp.Type))
+		if target.alive() && !target.resist(sp.Save, dc, used["heightened"]) {
 			target.Effects.add(Effect{ID: "sapped"})
 		}
 	case "spikes":
@@ -1677,14 +1791,13 @@ func (g *Party) cast(s *Seat, act Action) (story bool, err error) {
 		g.Combat.Spikes[s.ID] = area.Cells
 		g.event("", "Hard thorns shoot up from the ground around %s’s foes.", "Duri keras tumbuh dari tanah di sekitar musuh %s.", name)
 	case "zone":
-		if g.Combat.Zones == nil {
-			g.Combat.Zones = map[string][]int{}
-		}
-		g.Combat.Zones[s.ID] = area.Cells
+		c := g.Combat
+		c.Fields = slices.DeleteFunc(c.Fields, func(z Field) bool { return z.By == s.ID && z.Spell == id })
+		c.Fields = append(c.Fields, Field{s.ID, id, area.Cells, up})
 		g.event("", "%s casts %s (DC %d).", "%s pakai %s (DC %d).", name, sp.Name, dc)
 		for _, f := range caught(nil) {
 			if sp.Dmg != "" || sp.Effect == "prone" {
-				g.burn(s, f, id)
+				g.burn(s, f, id, up)
 			}
 		}
 	case "step":
@@ -1779,6 +1892,12 @@ func (g *Party) abilities(s *Seat) (out []Ability) {
 			out[len(out)-1].pool = pool
 		}
 	}
+	// trick adds one that waits for the next blow.
+	trick := func(id, name, note string) {
+		add("trick:"+id, name, "free", 1, "%s", note)
+		x := s.Effects.find("trick")
+		out[len(out)-1].On = x != nil && x.Src == id
+	}
 	if fight && slices.ContainsFunc(g.Combat.Order, func(o Order) bool { return o.ID == s.ID }) {
 		at, t := g.Combat.Spots[s.ID], &Turn{Bonus: 1}
 		if g.Acting() == s {
@@ -1841,6 +1960,15 @@ func (g *Party) abilities(s *Seat) (out []Ability) {
 		}
 	}
 	has(fight && !s.Effects.has("rage"), "rage", "Rage", "bonus", "Resist weapon damage and hit harder")
+	if fight && h.is("barbarian", 9) {
+		trick("forceful", "Brutal Strike: push", "While reckless, one hit a turn gives up its advantage, does 1d10 more and pushes the foe back three squares")
+		trick("hamstring", "Brutal Strike: limp", "While reckless, one hit a turn gives up its advantage, does 1d10 more and slows the foe down")
+	}
+	if fight && h.is("fighter", 9) {
+		trick("m-push", "Tactical Master: push", "Your weapon pushes foes back two squares, in place of its own trick")
+		trick("m-sap", "Tactical Master: sap", "Foes that you hit have disadvantage on their next attack")
+		trick("m-slow", "Tactical Master: slow", "Foes that you hit walk two squares less")
+	}
 	if h.Cls == "barbarian" && h.Level >= 2 && fight && !s.Effects.has("reckless") {
 		add("reckless", "Reckless attack", "free", 1, "Advantage on Strength attacks, but foes get it on you")
 	}
@@ -1849,29 +1977,34 @@ func (g *Party) abilities(s *Seat) (out []Ability) {
 	if fight && h.is("fighter", 2) {
 		off(g.Acting() == s && g.Combat.Turn.Action > 0, "Use your action first.")
 	}
-	has(len(g.Seats) > 1, "inspire", "Bardic Inspiration", "bonus", "Give a friend a d6")
+	has(len(g.Seats) > 1, "inspire", "Bardic Inspiration", "bonus", "Give a friend a d%d", h.muse())
+	if h.is("bard", 5) && s.Uses["inspire"] < max(1, s.Sheet().Mods["cha"]) && s.slotFor(1) > 0 {
+		add("encore", "Slot to inspiration", "free", 1, "Your smallest spell slot becomes one use of Bardic Inspiration")
+	}
 	has(true, "layonhands", "Lay on Hands", "bonus", "%d HP in the pool", s.Uses["layonhands"])
 	has(fight && !s.Effects.has("sorcery"), "sorcery", "Innate Sorcery", "bonus", "Advantage on spell attacks")
+	if fight && h.is("sorcerer", 7) && s.Uses["sorcery"] == 0 && !s.Effects.has("sorcery") {
+		add("resorcery", "Innate Sorcery", "bonus", s.Uses["points"]/2, "Once more, for 2 sorcery points")
+		out[len(out)-1].pool = "points"
+	}
+	has(true, "whole", "Wholeness of Body", "bonus", "Heal 1d%d + Wisdom", h.martialDie())
+	has(true, "tireless", "Tireless", "action", "1d8 + Wisdom temporary hit points")
+	from(fight && h.is("paladin", 9), "channel", "abjure", "Abjure Foes", "action", "Up to %d foes may freeze in fear until they are hurt", max(1, s.Sheet().Mods["cha"]))
 	if h.Cls == "monk" && fight {
 		add("fist", "Extra strike", "bonus", 1, "One unarmed strike")
 		off(!g.pressed(true, g.Combat.Spots[s.ID]), "Stand next to a foe first.")
 	}
 	if fight && h.is("monk", 2) {
-		blows := [][3]string{{"focus", "Flurry of Blows", "Two unarmed strikes"}}
+		blows := [][3]string{{"focus", "Flurry of Blows", "%d unarmed strikes"}}
 		if h.Level >= 3 {
-			blows = [][3]string{{"focus:topple", "Flurry: trip", "Two unarmed strikes that can knock a foe down"}, {"focus:push", "Flurry: push", "Two unarmed strikes that can push a foe back three squares"}, {"focus:daze", "Flurry: daze", "Two unarmed strikes. The foe cannot hit you when you walk away"}}
+			blows = [][3]string{{"focus:topple", "Flurry: trip", "%d unarmed strikes that can knock a foe down"}, {"focus:push", "Flurry: push", "%d unarmed strikes that can push a foe back three squares"}, {"focus:daze", "Flurry: daze", "%d unarmed strikes. The foe cannot hit you when you walk away"}}
 		}
 		for _, b := range blows {
-			from(true, "focus", b[0], b[1], "bonus", "%s", b[2])
+			from(true, "focus", b[0], b[1], "bonus", b[2], h.flurry())
 			off(!g.pressed(true, g.Combat.Spots[s.ID]), "Stand next to a foe first.")
 		}
 		from(true, "focus", "patient", "Patient Defense", "bonus", "Dodge, and walk away without being hit")
 		from(true, "focus", "wind", "Step of the Wind", "bonus", "Walk further, and away without being hit")
-	}
-	trick := func(id, name, note string) {
-		add("trick:"+id, name, "free", 1, "%s", note)
-		x := s.Effects.find("trick")
-		out[len(out)-1].On = x != nil && x.Src == id
 	}
 	if fight && h.is("monk", 5) && s.Uses["focus"] > 0 {
 		trick("stun", "Stunning Strike", "Your next hit up close may stun the foe. Uses 1 focus")
@@ -1879,6 +2012,9 @@ func (g *Party) abilities(s *Seat) (out []Ability) {
 	if fight && h.is("rogue", 5) {
 		trick("trip", "Cunning Strike: trip", "Your next Sneak Attack does 1d6 less, but may knock the foe down")
 		trick("withdraw", "Cunning Strike: withdraw", "Your next Sneak Attack does 1d6 less, but you can walk away without being hit")
+		if h.Level >= 9 {
+			trick("stealth", "Cunning Strike: stealth", "Your next Sneak Attack does 1d6 less, but you stay hidden if nobody can see you")
+		}
 	}
 	if h.is("druid", 5) {
 		if s.Uses["wild"] == 0 && s.slotFor(1) > 0 && (!fight || g.Combat.Turn == nil || !slices.Contains(g.Combat.Turn.Did, "regrow")) {
@@ -1888,8 +2024,8 @@ func (g *Party) abilities(s *Seat) (out []Ability) {
 			has(true, "resurgence", "Wild Shape to slot", "free", "One use of Wild Shape becomes a level 1 spell slot")
 		}
 	}
-	has(true, "spark", "Divine Spark", "action", "Heal a friend for 1d8 + Wisdom")
-	from(fight, "spark", "sparkharm", "Divine Spark: harm", "action", "1d8 + Wisdom damage to a foe up to six squares away")
+	has(true, "spark", "Divine Spark", "action", "Heal a friend for %dd8 + Wisdom", h.spark())
+	from(fight, "spark", "sparkharm", "Divine Spark: harm", "action", "%dd8 + Wisdom damage to a foe up to six squares away", h.spark())
 	if fight && h.is("cleric", 2) {
 		_, err := g.nearest(s, "", sparkRange)
 		off(err != nil, "No foe is in reach. Move closer first.")
@@ -1910,12 +2046,12 @@ func (g *Party) abilities(s *Seat) (out []Ability) {
 	} else {
 		add("unshape", "Return to your own shape", "bonus", 1, "You can cast spells again")
 	}
-	from(fight && h.Level >= 3, "wild", "land", "Land’s Aid", "action", "2d6 damage to foes in a circle, and one friend there heals 2d6")
+	from(fight && h.Level >= 3, "wild", "land", "Land’s Aid", "action", "%dd6 damage to foes in a circle, and one friend there heals %dd6", h.bloom(), h.bloom())
 	for _, id := range h.picks("meta") {
 		o := rules.Options[id]
 		if left := s.Uses["points"] / o.Cost; fight {
 			add("meta:"+id, o.Name, "free", left, "%s", o.Text)
-			out[len(out)-1].On = s.meta() == id
+			out[len(out)-1].On = slices.Contains(s.metas(), id)
 			off(id == "quickened" && g.Combat.Turn.Cast, "Only one spell slot per turn.")
 		}
 	}
@@ -1937,12 +2073,16 @@ func (g *Party) abilities(s *Seat) (out []Ability) {
 
 var sparkRange = Attack{Ranged: true, Range: 6, Long: 6}
 
-// meta is the metamagic that waits for the next spell.
-func (s *Seat) meta() string {
-	if x := s.Effects.find("meta"); x != nil && s.Uses["points"] >= rules.Options[x.Src].Cost {
-		return x.Src
+// metas is the metamagic that waits for the next spell.
+func (s *Seat) metas() (ids []string) {
+	left := s.Uses["points"]
+	for _, e := range s.Effects {
+		if e.ID == "meta" && left >= rules.Options[e.Src].Cost {
+			left -= rules.Options[e.Src].Cost
+			ids = append(ids, e.Src)
+		}
 	}
-	return ""
+	return ids
 }
 
 // dying is a friend next to a hero who needs help.
@@ -1989,12 +2129,11 @@ func (g *Party) offhand(s *Seat) (spare *Attack, nick bool) {
 	return spare, nick || spare.Mastery == "nick"
 }
 
-func breathDice(h *Hero) int {
-	if h.Level >= 5 {
-		return 2
-	}
-	return 1
-}
+// The number of dice in some powers.
+func breathDice(h *Hero) int { return h.tier() }
+func (h *Hero) spark() int   { return upTo(map[int]int{1: 1, 7: 2, 13: 3, 18: 4}, h.Level) }
+func (h *Hero) bloom() int   { return upTo(map[int]int{1: 2, 10: 3, 14: 4}, h.Level) }
+func (h *Hero) flurry() int  { return upTo(map[int]int{1: 2, 10: 3}, h.Level) }
 
 func (g *Party) useAbility(s *Seat, act Action) error {
 	list := g.abilities(s)
@@ -2032,7 +2171,7 @@ func (g *Party) useAbility(s *Seat, act Action) error {
 	case "offhand":
 		spare, _ = g.offhand(s)
 		target, err = g.nearest(s, act.Target, *spare)
-	case "weave":
+	case "weave", "resorcery":
 		cost = 2
 	case "spark":
 		err = g.touches(s, friend, 6)
@@ -2089,13 +2228,16 @@ func (g *Party) useAbility(s *Seat, act Action) error {
 		g.event("", "%s takes careful aim.", "%s ngebidik pelan-pelan.", n)
 	case "patient":
 		s.Effects.add(Effect{ID: "dodge"})
+		if h.Level >= 10 {
+			s.Temp = max(s.Temp, roll(fmt.Sprintf("2d%d", h.martialDie()), false))
+		}
 		g.Combat.Turn.Free = true
 		g.event("", "%s focuses on defence.", "%s fokus bertahan dulu.", n)
 	case "wind":
 		g.Combat.Turn.Steps += sh.Speed
 		g.Combat.Turn.Free = true
 	case "sparkharm":
-		dmg := d(8) + sh.Mods["wis"]
+		dmg := roll(fmt.Sprintf("%dd8", h.spark()), false) + sh.Mods["wis"]
 		if target.save("con", sh.SpellDC) {
 			dmg /= 2
 		}
@@ -2148,7 +2290,8 @@ func (g *Party) useAbility(s *Seat, act Action) error {
 		g.event("", "%s is back in their own shape.", "%s balik ke wujud aslinya.", n)
 	case "land":
 		g.event("", "Flowers and thorns burst from the ground around %s’s foes.", "Bunga dan duri tumbuh dari tanah di sekitar musuh %s.", n)
-		dmg := roll("2d6", false)
+		bloom := fmt.Sprintf("%dd6", h.bloom())
+		dmg := roll(bloom, false)
 		for _, f := range g.Combat.living() {
 			if area.hits(f.ID) {
 				v := dmg
@@ -2166,12 +2309,20 @@ func (g *Party) useAbility(s *Seat, act Action) error {
 			}
 		}
 		if x != nil {
-			g.event("good", "%s regains %d HP.", "HP %s pulih %d.", x.Hero.Name, x.heal(roll("2d6", false)))
+			g.event("good", "%s regains %d HP.", "HP %s pulih %d.", x.Hero.Name, x.heal(roll(bloom, false)))
 		}
 	case "meta":
+		on := s.metas()
 		s.Effects.drop("meta")
-		if !a.On {
-			s.Effects.add(Effect{ID: "meta", Src: detail})
+		if a.On {
+			on = slices.DeleteFunc(on, func(id string) bool { return id == detail })
+		} else if h.is("sorcerer", 7) && s.Effects.has("sorcery") && len(on) > 0 { // two at once
+			on = append(on[len(on)-1:], detail)
+		} else {
+			on = []string{detail}
+		}
+		for _, id := range on {
+			s.Effects.add(Effect{ID: "meta", Src: id})
 		}
 	case "trick":
 		s.Effects.drop("trick")
@@ -2184,6 +2335,26 @@ func (g *Party) useAbility(s *Seat, act Action) error {
 		}
 		s.Slots[s.slotFor(1)-1]--
 		s.Uses["wild"]++
+	case "encore":
+		s.Slots[s.slotFor(1)-1]--
+		s.Uses["inspire"]++
+	case "whole":
+		g.event("good", "%s regains %d HP.", "HP %s pulih %d.", n, s.heal(max(1, d(h.martialDie())+sh.Mods["wis"])))
+	case "tireless":
+		s.Temp = max(s.Temp, d(8)+max(1, sh.Mods["wis"]))
+	case "abjure":
+		left := max(1, sh.Mods["cha"])
+		g.event("", "%s fills the foes with awe (DC %d).", "%s bikin musuh gemetar (DC %d).", n, sh.SpellDC)
+		for _, f := range g.Combat.living() {
+			if _, seen := g.sight(g.Combat.Spots[s.ID], g.Combat.Spots[f.ID]); !seen || left == 0 || apart(g.Combat.Spots[s.ID], g.Combat.Spots[f.ID]) > 12 {
+				continue
+			}
+			if left--; f.save("wis", sh.SpellDC) {
+				g.event("", "%s resists.", "%s berhasil nahan.", f.Name)
+			} else {
+				g.condition(f, Effect{ID: "cowed"})
+			}
+		}
 	case "resurgence":
 		s.Uses["wild"]--
 		s.Slots[0]++
@@ -2228,6 +2399,10 @@ func (g *Party) useAbility(s *Seat, act Action) error {
 	case "rage":
 		g.endConc(s)
 		s.Effects.add(Effect{ID: "rage"})
+		s.Effects.drop("scared")
+		if h.Level >= 7 && g.Combat != nil { // Instinctive Pounce
+			g.Combat.Turn.Steps += sh.Speed / 2
+		}
 		g.event("", "%s flies into a rage!", "%s ngamuk!", n)
 	case "reckless":
 		s.Effects.add(Effect{ID: "reckless"})
@@ -2241,22 +2416,22 @@ func (g *Party) useAbility(s *Seat, act Action) error {
 		g.Combat.Turn.Action, g.Combat.Turn.Attacks, g.Combat.Turn.Surged = 1, 0, true
 		g.event("", "%s surges into another action!", "%s masih kuat buat satu aksi lagi!", n)
 	case "inspire":
-		friend.Inspired = true
-		g.event("good", "%s inspires %s with a d6.", "%s nyemangatin %s, dapet bonus d6.", n, friend.Hero.Name)
+		friend.Inspired, friend.Muse = true, h.muse()
+		g.event("good", "%s inspires %s with a d%d.", "%s nyemangatin %s, dapet bonus d%d.", n, friend.Hero.Name, friend.Muse)
 	case "layonhands":
 		g.event("good", "%s lays on hands. %s regains %d HP.", "%s nyembuhin pakai sentuhan. HP %s pulih %d.", n, friend.Hero.Name, friend.heal(cost))
-	case "sorcery":
+	case "sorcery", "resorcery":
 		s.Effects.add(Effect{ID: "sorcery"})
 		g.event("", "Magic crackles around %s.", "Sihir meletup-letup di sekitar %s.", n)
 	case "fist", "focus":
-		blows := map[string]int{"fist": 1, "focus": 2}[kind]
+		blows := map[string]int{"fist": 1, "focus": h.flurry()}[kind]
 		for range blows {
 			fist := sh.fist
 			fist.rider = map[string]string{"daze": "addled", "topple": "trip", "push": "shove"}[detail]
 			g.strikeAgain(s, target, fist)
 		}
 	case "spark":
-		g.event("good", "%s channels a divine spark. %s regains %d HP.", "%s ngasih percikan suci. HP %s pulih %d.", n, friend.Hero.Name, friend.heal(d(8)+sh.Mods["wis"]))
+		g.event("good", "%s channels a divine spark. %s regains %d HP.", "%s ngasih percikan suci. HP %s pulih %d.", n, friend.Hero.Name, friend.heal(roll(fmt.Sprintf("%dd8", h.spark()), false)+sh.Mods["wis"]))
 	case "hide":
 		if ok, _ := g.check(s, "stealth", 15, g.tr("to hide", "buat sembunyi"), ""); ok {
 			s.Effects.add(Effect{ID: "hidden"})
@@ -2343,7 +2518,13 @@ func (g *Party) heroAct(s *Seat, act Action) (ended, story bool, err error) {
 		if g.Combat != nil {
 			return false, false, bad("Not in the middle of a fight.")
 		}
-		return false, false, s.Hero.Choose(act.ID, act.Picks, s.Rested)
+		old := s.Hero.picks("intervention")
+		err := s.Hero.Choose(act.ID, act.Picks, s.Rested)
+		if act.ID == "intervention" && err == nil && s.Free[old[0]] > 0 { // the free cast moves along
+			s.Free[old[0]]--
+			s.Free[act.Picks[0]]++
+		}
+		return false, false, err
 	}
 	if s.HP <= 0 {
 		return false, false, bad("%s is unconscious.", s.Hero.Name)
@@ -2558,7 +2739,7 @@ func (g *Party) moreToDo(s *Seat) bool {
 		return true
 	}
 	for _, a := range g.abilities(s) {
-		if a.Left > 0 && a.Off == "" && (a.ID == "surge" || a.ID == "offhand" && a.Cost == "free" || (t.Bonus > 0 && a.Cost == "bonus" && !slices.Contains([]string{"secondwind", "unshape", "weave"}, a.ID))) {
+		if a.Left > 0 && a.Off == "" && (a.ID == "surge" || a.ID == "offhand" && a.Cost == "free" || (t.Bonus > 0 && a.Cost == "bonus" && !slices.Contains([]string{"secondwind", "unshape", "weave", "whole"}, a.ID))) {
 			return true
 		}
 	}
@@ -2637,7 +2818,7 @@ func (s *Seat) catchBreath() {
 	}
 	if s.Uses["recovery"] > 0 {
 		s.Uses["recovery"] = 0
-		for l := min(n, len(s.Slots)); l >= 1; l-- {
+		for l := min(n, 5, len(s.Slots)); l >= 1; l-- {
 			for n >= l && s.Slots[l-1] < sh.Slots[l-1] {
 				s.Slots[l-1]++
 				n -= l

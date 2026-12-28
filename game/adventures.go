@@ -145,11 +145,20 @@ func (a *Adventure) Summary() Summary {
 
 var themes = []string{"forest", "crypt", "coast", "mountain"}
 
+// What a hero of each level can take on: XP of foes in one place, and in the finale. From level 4 on these are the budgets of the rules.
+var (
+	budget      = []int{0, 60, 120, 180, 250, 500, 600, 750, 1000, 1300, 1600, 1900, 2200, 2600, 2900, 3300, 3800, 4500, 5000, 5500, 6400}
+	finalBudget = []int{0, 120, 240, 360, 375, 750, 1000, 1300, 1700, 2000, 2300, 2900, 3700, 4200, 4900, 5400, 6100, 7200, 8700, 10700, 13200}
+)
+
 // WriterPrompt asks an AI for a new adventure as JSON.
 func WriterPrompt(idea string, level int) string {
-	xp := make([]string, len(monsterKeys))
-	for i, k := range monsterKeys {
-		xp[i] = fmt.Sprintf("%s %d", k, rules.Monsters[k].XP)
+	level = clamp(level, 1, rules.MaxLevel)
+	var fit, xp []string
+	for _, k := range monsterKeys {
+		if n := rules.Monsters[k].XP; n <= 8*budget[level] {
+			fit, xp = append(fit, k), append(xp, fmt.Sprintf("%s %d", k, n))
+		}
 	}
 	str, num := schema{"type": "string"}, schema{"type": "integer"}
 	list := func(of schema) schema { return schema{"type": "array", "items": of} }
@@ -157,7 +166,7 @@ func WriterPrompt(idea string, level int) string {
 		"title": str, "tagline": str, "theme": oneOf("", themes...), "length": str, "intro": str, "goal": str, "secret": str, "ending": str,
 		"places": list(object(schema{
 			"id": str, "name": str, "x": num, "y": num, "links": list(str), "desc": str, "scene": oneOf("", rules.Scenes...),
-			"foes":  list(object(schema{"monster": oneOf("", monsterKeys...), "name": str, "count": num, "perHero": num})),
+			"foes":  list(object(schema{"monster": oneOf("", fit...), "name": str, "count": num, "perHero": num})),
 			"check": object(schema{"skill": oneOf("", skillKeys...), "dc": num, "win": str, "lose": str, "solves": schema{"type": "boolean"}}),
 			"loot":  object(schema{"gold": num, "potions": num, "item": str}),
 		})),
@@ -181,7 +190,7 @@ Make it feel specific: named people who want things, one good twist, and a final
 - tagline is under 15 words. length is like "About an hour". Write plainly and vividly, without cliché.
 
 Reply with only one JSON object that matches this JSON schema:
-%s`, level, idea, level*60, level*120, strings.Join(xp, ", "), shape)
+%s`, level, idea, budget[level], finalBudget[level], strings.Join(xp, ", "), shape)
 }
 
 // ReadAdventure checks and repairs an AI-written adventure so the engine can rely on it.
@@ -200,7 +209,7 @@ func ReadAdventure(raw, id string, level int) (*Adventure, error) {
 	if !slices.Contains(themes, a.Theme) {
 		a.Theme = themes[0]
 	}
-	a.Reward.XP, a.Reward.Gold = 200+level*100, 20+level*20
+	a.Reward.XP, a.Reward.Gold = max(200+level*100, 2*finalBudget[clamp(level, 1, rules.MaxLevel)]), 20+level*20
 
 	num := func(n *Num, lo, hi int) { *n = Num(clamp(int(*n), lo, hi)) }
 	byID := map[string]*Place{}

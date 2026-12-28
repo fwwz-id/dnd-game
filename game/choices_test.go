@@ -34,7 +34,7 @@ func TestEveryClassHasItsPowers(t *testing.T) {
 	for cls, c := range rules.Classes {
 		for _, x := range c.Choices {
 			for _, id := range x.From {
-				if rules.Options[id].Name == "" && rules.Skills[id][0] == "" && rules.Monsters[id].Name == "" {
+				if rules.Options[id].Name == "" && rules.Skills[id][0] == "" && rules.Monsters[id].Name == "" && rules.Spells[id].Name == "" {
 					t.Errorf("%s offers the unknown %s", cls, id)
 				}
 			}
@@ -223,7 +223,7 @@ func TestMetamagic(t *testing.T) {
 	if _, err := g.cast(s, Action{Spell: "scorching-ray", Target: f.ID}); err == nil {
 		t.Error("a sorcerer casts what they do not know")
 	}
-	if _, err := g.cast(s, Action{Spell: "chromatic-orb", Target: f.ID}); err != nil || g.Combat.Turn.Action != 1 || g.Combat.Turn.Bonus != 0 || s.Uses["points"] != 1 || s.meta() != "" {
+	if _, err := g.cast(s, Action{Spell: "chromatic-orb", Target: f.ID}); err != nil || g.Combat.Turn.Action != 1 || g.Combat.Turn.Bonus != 0 || s.Uses["points"] != 1 || s.metas() != nil {
 		t.Errorf("quickened: %v, %+v, %d points", err, g.Combat.Turn, s.Uses["points"])
 	}
 	use(t, g, s, "melt")
