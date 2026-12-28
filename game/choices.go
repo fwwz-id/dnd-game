@@ -118,7 +118,9 @@ func (h *Hero) offer(x Choice) []string {
 			from = append(useful, from...)
 		}
 		given := h.given()
-		return slices.DeleteFunc(append(from, story...), func(id string) bool { return slices.Contains(given, id) })
+		from = slices.DeleteFunc(append(from, story...), func(id string) bool { return slices.Contains(given, id) })
+		// The spells that came later go last, so that a hero whose player never chose keeps their magic.
+		return slices.Concat(slices.DeleteFunc(slices.Clone(from), func(id string) bool { return later[id] }), slices.DeleteFunc(from, func(id string) bool { return !later[id] }))
 	}
 	return slices.DeleteFunc(slices.Clone(x.From), func(id string) bool { return rules.Options[id].Level > h.Level })
 }

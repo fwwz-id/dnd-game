@@ -8,7 +8,7 @@ type Lineage = { name: string; note?: string; breath?: string; cantrips?: string
 type Species = { name: string; blurb: string; traits: string[]; lineageLabel?: string; lineages?: Record<string, Lineage>; extraSkills?: number; extraSkillFrom?: string[] };
 type Class = { name: string; blurb: string; prime: Ability[]; pick: number; skills: string[]; weapons: string[]; items?: string[]; cast?: Ability; cantrips?: number; prepared?: number[]; features: Record<string, string[]> };
 type Background = { name: string; blurb: string; abilities: Ability[]; skills: string[]; cantrips?: string[]; free?: Record<string, number>; castWith?: Ability; feat: string };
-export type Spell = { name: string; level: number; classes: string[]; kind: string; text: string; type?: string; dmg?: string; bonus?: boolean; party?: boolean; self?: boolean; effect?: string; /** In feet, five to a square. */ range?: number; area?: string; ritual?: boolean };
+export type Spell = { name: string; level: number; classes: string[]; kind: string; text: string; type?: string; dmg?: string; bonus?: boolean; party?: boolean; self?: boolean; effect?: string; /** In feet, five to a square. */ range?: number; area?: string; ritual?: boolean; /** Of use outside fights too. */ long?: boolean; /** Takes minutes, so not in a fight. */ slow?: boolean };
 export type Attack = { id: string; name: string; hit: number; dmg: string; bonus: number; type: string; /** In squares. */ range: number; ranged: boolean };
 /** A weapon or piece of armor in the pack. */
 export type Kit = { id: string; name: string; /** In hand or worn. */ on: boolean; /** Why it cannot be used. */ off?: string; note?: string };
@@ -35,6 +35,8 @@ export const { ABILITIES, STANDARD_ARRAY, POINT_BUDGET, XP_FOR, MAX_LEVEL } = R;
 export const ABILITY_KEYS = Object.keys(ABILITIES) as Ability[], SKILL_KEYS = Object.keys(SKILLS);
 
 export const mod = (score: number) => Math.floor((score - 10) / 2);
+/** Whether a spell has a button of its own in a fight. */
+export const forFights = (s: Spell) => !s.slow && !['story', 'smite', 'reaction'].includes(s.kind);
 export const signed = (n: number) => (n >= 0 ? '+' : '−') + Math.abs(n);
 export const spellsFor = (cls: string, level: number) => Object.keys(SPELLS).filter(id => SPELLS[id].level === level && SPELLS[id].classes.includes(cls));
 const lineageOf = (b: Build) => SPECIES[b.species].lineages?.[b.lineage ?? ''];
@@ -57,7 +59,7 @@ export function suggest(b: Build): Suggestion {
   const picks = skillPicks(b), score = (s: string) => rank(SKILLS[s][1]) - (['perception', 'stealth', 'persuasion', 'athletics', 'investigation'].includes(s) ? 1.5 : 0);
   const take = (from: string[], n: number) => { skills.push(...from.filter(s => !bg.skills.includes(s) && !skills.includes(s)).sort((x, y) => score(x) - score(y)).slice(0, n)); };
   take(c.skills, picks.cls); take(picks.extraFrom, picks.extra);
-  const order: Record<string, number> = { control: 1, save: 1, ward: 2, story: 3 }, useful = (id: string) => order[SPELLS[id].kind] || 0, known = granted(b);
+  const order: Record<string, number> = { control: 1, save: 1, ward: 2, smite: 2, reaction: 2, story: 3 }, useful = (id: string) => order[SPELLS[id].kind] || 0, known = granted(b);
   const best = (level: number, n = 0) => spellsFor(b.cls, level).sort((x, y) => +known.includes(x) - +known.includes(y) || useful(x) - useful(y)).slice(0, n);
   return { base, bonus, skills, cantrips: best(0, c.cantrips), spells: best(1, c.prepared?.[1]) };
 }

@@ -99,11 +99,11 @@ export function Play({ code, user }: { code: string; user: api.User }) {
     const [type, id] = (await menu(t`Heal and rest`, items))?.split(':') ?? [];
     if (type === 'rest') await send({ type, kind: id }); else if (type) await act(type === 'cast' ? { type, spell: id } : { type, id });
   };
-  const forStory = (id: string) => ['story', 'control'].includes(SPELLS[id].kind) || SPELLS[id].effect === 'magearmor';
+  const forStory = (id: string) => ['story', 'control', 'step'].includes(SPELLS[id].kind) || !!SPELLS[id].long;
   const canCast = (id: string) => playing && !g.combat && !g.busy && me.castable.includes(id) && (SPELLS[id].kind === 'heal' || (free && forStory(id)));
   const cast = async (id: string) => {
-    if (SPELLS[id].kind === 'heal') return act({ type: 'cast', spell: id });
-    const text = SPELLS[id].kind === 'ward' ? '' : await askText(t`Cast ${SPELLS[id].name}`, t`What for?`, t`Cast`);
+    if (['heal', 'ward'].includes(SPELLS[id].kind)) return act({ type: 'cast', spell: id });
+    const text = await askText(t`Cast ${SPELLS[id].name}`, t`What for?`, t`Cast`);
     if (text !== null) { setTab('story'); await send({ type: 'cast', spell: id, text }); }
   };
   const ready = playing && !g.busy && me.hp > 0 && (!g.combat || myTurn), friends = g.seats.filter(s => s !== me && !s.dead), acts = playing && free && (!g.combat || g.combat.turn!.action > 0);

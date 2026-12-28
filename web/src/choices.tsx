@@ -17,12 +17,14 @@ function One({ d, choose }: { d: Decision; choose?: (picks: string[]) => Promise
   const [picks, set] = useState(d.got), [open, show] = useState(false), left = d.n - picks.length, can = d.open && !!choose;
   const same = picks.length === d.got.length && picks.every(id => d.got.includes(id));
   // With one to pick, a tap on another one swaps them.
+  // The strongest spells first. The server knows only what it would pick itself.
+  const from = [...d.from].sort((a, b) => (SPELLS[b]?.level || 0) - (SPELLS[a]?.level || 0));
   const tap = (id: string) => set(picks.includes(id) ? picks.filter(x => x !== id) : d.n === 1 ? [id] : [...picks, id]);
   return <div class="choice"><div class="row between"><h4>{t(d.name)}</h4>{can && !open && <button class={d.new ? 'btn' : 'btn plain'} onClick={() => { set(d.got); show(true); }}>{d.new ? t`Choose` : t`Change`}</button>}</div>
     <p class="note">{help(CHOICE_HELP[d.id])} {!open && !d.open && d.from.length > d.n && (d.when === 'rest' ? t`You can change this after a long rest, before the next fight.` : d.when ? t`You can change this when you reach a new level.` : t`This one is for good.`)}</p>
     {!open ? <ul class="list">{d.got.map(id => { const a = about(id); return <li key={id}><b>{a.name}</b>: {a.text}</li>; })}</ul> : <>
       <p class="note">{t`${left} left to choose. Tap a chosen one to remove it.`} {!d.when && t`This one is for good.`}</p>
-      <div class="opts">{d.from.map(id => { const a = about(id), on = picks.includes(id); return <Opt key={id} on={on} title={a.name} text={a.text} disabled={!on && !left && d.n > 1} pick={() => tap(id)} />; })}</div>
+      <div class="opts">{from.map(id => { const a = about(id), on = picks.includes(id); return <Opt key={id} on={on} title={a.name} text={a.text} disabled={!on && !left && d.n > 1} pick={() => tap(id)} />; })}</div>
       <div class="row"><Button class="btn" disabled={left !== 0} act={async () => { if (d.new || !same) await choose!(picks); show(false); }}>{t`Save this choice`}</Button><button class="btn plain" onClick={() => show(false)}>{t`Cancel`}</button></div></>}</div>;
 }
 
