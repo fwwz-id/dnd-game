@@ -32,6 +32,14 @@ You need Go 1.27 and Node 22. The Go program contains the built screens, so buil
 
 To work on the screens, keep the server running and use `npm --prefix web run dev`, which reloads as you edit.
 
+### A full game as a test
+
+`e2e/` plays the game on two phone-sized browsers: two friends sign up, make heroes, split up, meet again and fight. Every push to a branch other than `main` plays a whole adventure with the practice narrator, for free.
+
+    go build -o dungeon-night . && cd e2e && npm ci && npx playwright install chromium && npm test
+
+To try the real narrator, open [Full game](https://github.com/fwwz-id/dnd-game/actions/workflows/e2e.yml) and press **Run workflow**. It plays about ten turns, shows the story on the page of the run, and costs 1 to 2 cents. It stops at $0.03 or 60 requests (`e2e/narrator.ts`). It needs the narrator key as `NARRATOR_KEY` in the [secrets of the repository](https://github.com/fwwz-id/dnd-game/settings/secrets/actions).
+
 ## The narrator
 
 Any AI service with an OpenAI-style address works. Set three lines in `.env`:
