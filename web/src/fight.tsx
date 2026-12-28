@@ -65,6 +65,8 @@ export function Board({ f }: { f: Fight }) {
 }
 
 const weaponMode = (a: Seat['sheet']['attacks'][0], smite = '', spell = ''): Mode => ({ is: 'aim', key: a.id, name: smite || t(a.name), note: '', act: { type: 'attack', weapon: a.id, ...(smite && { smite: true, spell }) }, roll: true, range: a.range });
+/** What bare hands can do in place of an attack. */
+const GRIPS = [['grab', 'Grab', 'Hold a foe next to you. It cannot walk, and it hits others less often'], ['trip', 'Trip', 'A foe next to you falls down'], ['shove', 'Shove', 'Push a foe next to you back one square']];
 const reachOf = (n: number) => n > 1 ? t`Reach ${n} squares.` : t`Reach 1 square.`;
 
 function Card({ name, note, off, on, act }: { name: string; note: string; off?: string | boolean; on?: boolean; act: () => unknown }) {
@@ -91,7 +93,8 @@ export function Moves({ f, say, inspiration }: { f: Fight; say: preact.Component
     const smite = me.hero.cls === 'paladin' && me.hero.level >= 2 && turn.bonus > 0 && (me.uses.smite > 0 || me.slots.some(n => n > 0)), blade = s.attacks.find(a => !a.ranged);
     return <><div class="arms">{s.attacks.map(a => <Card key={a.id} name={t(a.name)} note={`${reachOf(a.range)} ${harm(a)}`} act={() => setMode(weaponMode(a))} />)}
       {smite && blade && <Card name="Divine Smite" note={t`Attack, then +2d8 on a hit`} act={() => setMode(weaponMode(blade, 'Divine Smite'))} />}
-      {s.spells.filter(id => SPELLS[id].kind === 'smite').map(id => { const a = id === 'ensnaring-strike' ? s.attacks[0] : blade; return a && <Card key={id} name={SPELLS[id].name} note={`${t(a.name)}. ${t(SPELLS[id].text)}`} off={barred(id, true)} act={() => setMode(weaponMode(a, SPELLS[id].name, id))} />; })}</div><div class="yes">{back}</div></>;
+      {s.spells.filter(id => SPELLS[id].kind === 'smite').map(id => { const a = id === 'ensnaring-strike' ? s.attacks[0] : blade; return a && <Card key={id} name={SPELLS[id].name} note={`${t(a.name)}. ${t(SPELLS[id].text)}`} off={barred(id, true)} act={() => setMode(weaponMode(a, SPELLS[id].name, id))} />; })}
+      {!has('form') && GRIPS.map(([id, name, note]) => <Card key={id} name={t(name)} note={t(note)} act={() => setMode({ is: 'aim', key: id, name: t(name), note: t(note), act: { type: 'attack', weapon: id }, range: 1 })} />)}</div><div class="yes">{back}</div></>;
   }
   if (mode.is === 'spells') return <><div class="arms">{fightSpells.map(({ id, sp }) => {
     const bonus = sp.bonus || (quick && !turn.cast), off = barred(id, bonus);
@@ -104,7 +107,7 @@ export function Moves({ f, say, inspiration }: { f: Fight; say: preact.Component
   if (mode.is === 'aim') {
     const a = target && aims?.[target.id];
     return <><p class="tip8"><b>{target ? `${target.name}. ` : ''}</b>{!a ? t`No foe is in reach. Move closer first.` : <>{mode.roll ? t`${mode.name} hits on ${a.need!} or more on the die.` : `${mode.name}. ${mode.note}`}{mode.roll && a.adv ? ` ${a.adv > 0 ? t`Two dice, the higher one counts` : t`Two dice, the lower one counts`}.` : ''}{mode.roll && a.cover ? ` ${t`Something is in the way, so it is harder.`}` : ''}{states(target!) && ` (${states(target!)})`}</>}</p>
-      <div class="yes">{a && <Button class="btn" act={() => does({ ...mode.act, target: target!.id }, f.send)}>{mode.act.type === 'attack' ? t`Attack ${target!.name}` : t`Cast on ${target!.name}`}</Button>}{back}</div></>;
+      <div class="yes">{a && <Button class="btn" act={() => does({ ...mode.act, target: target!.id }, f.send)}>{mode.act.type === 'attack' && mode.roll ? t`Attack ${target!.name}` : mode.act.type === 'attack' ? `${mode.name}: ${target!.name}` : t`Cast on ${target!.name}`}</Button>}{back}</div></>;
   }
   if (mode.is === 'area') {
     const foes = f.foes.filter(x => area?.hits.includes(x.id)), spell = SPELLS[mode.key.replace('again:', '')], step = spell?.kind === 'step', friends = mode.key === 'land' || ['control', 'step', 'push'].includes(spell?.kind) ? [] : g.seats.filter(x => x.hp > 0 && area?.hits.includes(x.id));
@@ -120,7 +123,7 @@ export function Moves({ f, say, inspiration }: { f: Fight; say: preact.Component
       <div class="yes">{slip && !why(slip) && <Button class="btn" act={async () => { await f.send({ type: 'ability', id: 'disengage' }); }}>{t`Slip away`} <small>({slip.cost === 'bonus' ? t`Bonus` : t`Action`})</small></Button>}<Button class="btn plain" act={walk}>{t`Go anyway`}</Button></div></>
     : <><p class="tip8">{goal ? <><b>{t`Walk ${goal.cost} squares`}</b> ({metres(goal.cost)}), {t`${turn.steps - goal.cost} left`}.{goal.cost > goal.via.length && ` ${t`Rough ground takes 2 steps.`}`}{goal.via.some(sq => Object.values(f.c.spikes || {}).some(cells => cells.includes(sq))) && <b> {t`The thorns there will hurt you!`}</b>}</> : turn.steps ? t`Tap a blue square to walk, or pick what to do.` : t`You have no steps left. Pick what to do, or end your turn.`}</p>
       <div class="yes">{goal && <Button class="btn" act={walk}>{t`Walk here`}</Button>}{end}</div></>}
-    <div class="act8"><Do of="hit" name={t`Attack`} note={names(s.attacks.map(a => t(a.name)))} off={!strike && spent} act={() => setMode(s.attacks.length === 1 && me.hero.cls !== 'paladin' ? weaponMode(s.attacks[0]) : { is: 'attack' })} />
+    <div class="act8"><Do of="hit" name={t`Attack`} note={names(s.attacks.map(a => t(a.name)))} off={!strike && spent} act={() => setMode({ is: 'attack' })} />
       {fightSpells.length > 0 && <Do of="spells" name={t`Spells`} note={t`${fightSpells.length} you can use in a fight`} act={() => setMode({ is: 'spells' })} />}
       {(powers.length > 0 || inspiration) && <Do of="skills" name={t`Powers`} note={names(powers.slice(0, 2).map(powerName))} act={() => setMode({ is: 'powers' })} />}
       {basic.map(id => <Basic key={id} id={id} />)}

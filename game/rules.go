@@ -59,28 +59,32 @@ type Background struct {
 }
 
 type Weapon struct {
-	Name      string `json:"name"`
-	Dmg       string `json:"dmg"`
-	Type      string `json:"type"`
-	Finesse   bool   `json:"finesse"`
-	Ranged    bool   `json:"ranged"`
-	Versatile string `json:"versatile"` // dice when held with both hands
-	Mastery   string `json:"mastery"`
-	Martial   bool   `json:"martial"` // needs more training than a simple weapon
-	Light     bool   `json:"light"`
-	Heavy     bool   `json:"heavy"`
-	Two       bool   `json:"two"`   // needs both hands
-	Range     int    `json:"range"` // for shooting or throwing
-	Long      int    `json:"long"`  // with disadvantage
+	Name      string  `json:"name"`
+	Dmg       string  `json:"dmg"`
+	Type      string  `json:"type"`
+	Finesse   bool    `json:"finesse"`
+	Ranged    bool    `json:"ranged"`
+	Versatile string  `json:"versatile"` // dice when held with both hands
+	Mastery   string  `json:"mastery"`
+	Martial   bool    `json:"martial"` // needs more training than a simple weapon
+	Light     bool    `json:"light"`
+	Heavy     bool    `json:"heavy"`
+	Two       bool    `json:"two"`     // needs both hands
+	Range     int     `json:"range"`   // for shooting or throwing
+	Long      int     `json:"long"`    // with disadvantage
+	Reach     bool    `json:"reach"`   // hits two squares away
+	Loading   bool    `json:"loading"` // one shot per action
+	Cost      float64 `json:"cost"`    // in gold
 }
 
 type Armor struct {
-	Name   string `json:"name"`
-	Kind   string `json:"kind"` // light, medium, heavy or shield
-	Base   int    `json:"base"`
-	MaxDex *int   `json:"maxDex"`
-	Str    int    `json:"str"`   // weaker heroes walk slower in it
-	Noisy  bool   `json:"noisy"` // disadvantage on Stealth
+	Name   string  `json:"name"`
+	Cost   float64 `json:"cost"` // in gold
+	Kind   string  `json:"kind"` // light, medium, heavy or shield
+	Base   int     `json:"base"`
+	MaxDex *int    `json:"maxDex"`
+	Str    int     `json:"str"`   // weaker heroes walk slower in it
+	Noisy  bool    `json:"noisy"` // disadvantage on Stealth
 }
 
 type Class struct {
@@ -451,6 +455,8 @@ type Attack struct {
 	spell, drain bool
 	unwieldy     bool // too heavy for this hero
 	light        bool
+	loading      bool
+	reach        int                    // in squares, for more than one
 	pack         bool                   // better next to a friend, as a wolf
 	potent       bool                   // still hurts a little on a miss
 	fix          func(v, sides int) int // changes the damage dice
@@ -538,8 +544,9 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 		Trained: h.trained(), Cantrips: union(h.picks("cantrips"), ln.Cantrips, bg.Cantrips), AttacksPerTurn: 1,
 		Savage: bg.Savage || ln.Feat == "savage", Resist: union(sp.Resist, ln.Resist), Breath: ln.Breath, Giant: ln.Giant,
 	}
+	boosts := h.boosts()
 	for _, k := range AbilityKeys {
-		s.Scores[k] = min(20, h.Base[k]+h.Bonus[k]+h.ASI[k])
+		s.Scores[k] = min(20, h.Base[k]+h.Bonus[k]+boosts[k])
 		s.Mods[k] = mod(s.Scores[k])
 	}
 	con, form := s.Mods["con"], effects.form()
@@ -692,7 +699,7 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 
 // staff is the staff that Shillelagh works on.
 func (s *Sheet) staff() *Attack {
-	if i := slices.IndexFunc(s.Attacks, func(a Attack) bool { return a.ID == "quarterstaff" }); i >= 0 {
+	if i := slices.IndexFunc(s.Attacks, func(a Attack) bool { return a.ID == "quarterstaff" || a.ID == "club" }); i >= 0 {
 		return &s.Attacks[i]
 	}
 	return nil
@@ -737,12 +744,7 @@ func (h *Hero) gainXP(xp int) (news []levelUp) {
 		h.learn()
 		got := slices.Clone(c.Features[h.Level])
 		if h.Level == 4 {
-			scores, k := NewSheet(h, nil).Scores, c.Prime[1]
-			if i := slices.IndexFunc(c.Prime, func(p string) bool { return scores[p] <= 18 }); i >= 0 {
-				k = c.Prime[i]
-			}
-			h.ASI = map[string]int{k: 2}
-			got = append(got, "+2 "+rules.Abilities[k])
+			got = append(got, "+2 "+rules.Abilities[c.Prime[0]])
 		}
 		for _, id := range h.magic() {
 			if !slices.Contains(knew, id) {

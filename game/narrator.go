@@ -901,6 +901,7 @@ func (g *Party) View(player string) []byte {
 		Roads     []roadView    `json:"roads"`
 		Turn      *Turn         `json:"turn"` // outside fights
 		Board     *boardView    `json:"board"`
+		Shop      []Ware        `json:"shop"` // what the player can buy here
 		// These hide what only the server may know.
 		Notes   struct{} `json:"notes,omitempty"`
 		Parties struct{} `json:"parties,omitempty"`
@@ -967,7 +968,9 @@ func (g *Party) View(player string) []byte {
 				sv.Castable = append(sv.Castable, id)
 			}
 		}
-		v.Seats = append(v.Seats, sv)
+		if v.Seats = append(v.Seats, sv); s.ID == player {
+			v.Shop = g.wares(s.Hero)
+		}
 	}
 	out, err := json.Marshal(v)
 	if err != nil {

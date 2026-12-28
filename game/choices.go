@@ -59,6 +59,22 @@ func spellsBy(levels map[int][]string, level int) (ids []string) {
 	return ids
 }
 
+// feat is the talent that every hero picks at level 4.
+var feat = Choice{ID: "feat", Name: "Feat", Pick: map[int]int{4: 1}, From: []string{"scores", "grappler"}}
+
+func (h *Hero) grappler() bool { return h.Level >= 4 && h.decide(feat)[0] == "grappler" }
+
+// boosts is what the points of level 4 add to the scores.
+func (h *Hero) boosts() map[string]int {
+	b := map[string]int{}
+	if h.Level >= 4 {
+		for _, id := range h.picks("asi") {
+			b[id[:3]]++
+		}
+	}
+	return b
+}
+
 func (h *Hero) choices() (list []Choice) {
 	c := rules.Classes[h.Cls]
 	list = slices.Clone(c.Choices)
@@ -77,6 +93,13 @@ func (h *Hero) choices() (list []Choice) {
 	}
 	if c.Prepared != nil {
 		list = append(list, Choice{ID: "spells", Name: "Prepared spells", Pick: map[int]int{1: c.Prepared[h.Level]}, When: when})
+	}
+	if h.Level >= 4 {
+		n := 2
+		if h.grappler() {
+			n = 1
+		}
+		list = append(list, feat, Choice{ID: "asi", Name: "Ability points", Pick: map[int]int{4: n}})
 	}
 	return slices.DeleteFunc(list, func(x Choice) bool { return upTo(x.Pick, h.Level) == 0 })
 }
@@ -99,6 +122,20 @@ func (h *Hero) offer(x Choice) []string {
 		}
 		known := union(rules.Backgrounds[h.Background].Skills, h.Skills)
 		return slices.DeleteFunc(byClass(from), func(id string) bool { return slices.Contains(known, id) })
+	case "feat":
+		return slices.DeleteFunc(slices.Clone(x.From), func(id string) bool {
+			return id == "grappler" && max(h.Base["str"]+h.Bonus["str"], h.Base["dex"]+h.Bonus["dex"]) < 13
+		})
+	case "asi": // each point is a pick of its own, so that two can go to one ability
+		var from []string
+		for _, k := range c.Prime {
+			if grappler := h.grappler(); !grappler {
+				from = append(from, k, k+"2")
+			} else if k == "str" || k == "dex" {
+				from = append(from, k)
+			}
+		}
+		return from
 	case "expertise":
 		return slices.DeleteFunc(byClass(h.trained()), func(id string) bool { return x.From != nil && !slices.Contains(x.From, id) })
 	case "cantrips", "spells":
@@ -132,6 +169,12 @@ func (h *Hero) chosen(id string) []string {
 		return h.Cantrips
 	case "spells":
 		return h.Spells
+	case "asi": // heroes from before there was a choice
+		if h.Picks[id] == nil {
+			for k, n := range h.ASI {
+				return []string{k, k + "2"}[:min(n, 2)]
+			}
+		}
 	}
 	return h.Picks[id]
 }
@@ -146,7 +189,7 @@ func (h *Hero) decide(x Choice) []string {
 // picks is what a hero has for a choice: the player's own picks, and the best of the rest.
 func (h *Hero) picks(id string) []string {
 	list := rules.Classes[h.Cls].Choices
-	if id == "cantrips" || id == "spells" {
+	if slices.Contains([]string{"cantrips", "spells", "asi"}, id) {
 		list = h.choices()
 	}
 	for _, x := range list {
