@@ -81,7 +81,7 @@ export function Moves({ f, say, inspiration }: { f: Fight; say: preact.Component
   const does = async (a: Action, act = f.act) => { await act(a); setMode(now => a.type === 'attack' && turn.attacks !== 1 && s.attacksPerTurn > 1 ? now : WALK); };
   const end = <Button class={turn.action || turn.steps ? 'btn plain' : 'btn'} act={() => f.send({ type: 'end' })}>{t`End turn`}</Button>;
   const fightSpells = [...s.cantrips, ...s.spells].map(id => ({ id, sp: SPELLS[id] })).filter(({ sp }) => forFights(sp));
-  const basic = ['dash', 'disengage', 'dodge', 'help', 'hide'], by = Object.fromEntries(me.abilities.map(a => [a.id, a])), powers = me.abilities.filter(a => !basic.includes(a.id));
+  const basic = ['free', 'dash', 'disengage', 'dodge', 'help', 'hide'], by = Object.fromEntries(me.abilities.map(a => [a.id, a])), powers = me.abilities.filter(a => !basic.includes(a.id));
   const has = (effect: string) => me.effects.some(e => e.id === effect), quick = by['meta:quickened']?.on;
   const cost = (a: { cost: string }) => a.cost === 'free' ? '' : a.cost === 'bonus' ? t`Bonus.` : t`Action.`;
   const why = (a: Seat['abilities'][0]) => a.left <= 0 ? 'Used up. Rest to get it back.' : a.cost === 'action' && !turn.action ? spent : a.cost === 'bonus' && !turn.bonus ? 'You have used your bonus action.' : a.off;
@@ -121,7 +121,7 @@ export function Moves({ f, say, inspiration }: { f: Fight; say: preact.Component
   const Basic = ({ id }: { id: string }) => by[id] ? <Do of={id as 'dash'} name={t(by[id].name)} note={`${cost(by[id])} ${t(by[id].note)}`} off={why(by[id])} act={() => does({ type: 'ability', id, ...(id === 'help' && target && apart(f.c.spots[target.id], f.c.spots[me.id]) <= 1 && { target: target.id }) }, f.send)} /> : null;
   return <>{risk ? <><p class="warn">{t`If you go, ${names(risk)} may hit you once.`}</p>
       <div class="yes">{slip && !why(slip) && <Button class="btn" act={async () => { await f.send({ type: 'ability', id: 'disengage' }); }}>{t`Slip away`} <small>({slip.cost === 'bonus' ? t`Bonus` : t`Action`})</small></Button>}<Button class="btn plain" act={walk}>{t`Go anyway`}</Button></div></>
-    : <><p class="tip8">{goal ? <><b>{t`Walk ${goal.cost} squares`}</b> ({metres(goal.cost)}), {t`${turn.steps - goal.cost} left`}.{goal.cost > goal.via.length && ` ${t`Rough ground takes 2 steps.`}`}{goal.via.some(sq => Object.values(f.c.spikes || {}).some(cells => cells.includes(sq))) && <b> {t`The thorns there will hurt you!`}</b>}</> : turn.steps ? t`Tap a blue square to walk, or pick what to do.` : t`You have no steps left. Pick what to do, or end your turn.`}</p>
+    : <><p class="tip8">{goal ? <><b>{t`Walk ${goal.cost} squares`}</b> ({metres(goal.cost)}), {t`${turn.steps - goal.cost} left`}.{goal.cost > goal.via.length && ` ${t`Rough ground takes 2 steps.`}`}{goal.via.some(sq => Object.values(f.c.spikes || {}).some(cells => cells.includes(sq))) && <b> {t`The thorns there will hurt you!`}</b>}</> : by.free ? t`You cannot walk until you break free.` : turn.steps ? t`Tap a blue square to walk, or pick what to do.` : t`You have no steps left. Pick what to do, or end your turn.`}</p>
       <div class="yes">{goal && <Button class="btn" act={walk}>{t`Walk here`}</Button>}{end}</div></>}
     <div class="act8"><Do of="hit" name={t`Attack`} note={names(s.attacks.map(a => t(a.name)))} off={!strike && spent} act={() => setMode({ is: 'attack' })} />
       {fightSpells.length > 0 && <Do of="spells" name={t`Spells`} note={t`${fightSpells.length} you can use in a fight`} act={() => setMode({ is: 'spells' })} />}

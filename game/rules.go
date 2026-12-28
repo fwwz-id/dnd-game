@@ -177,6 +177,28 @@ type Blow struct {
 	PlusType string `json:"plusType"`
 	Range    int    `json:"range"` // in feet, and in squares once loaded
 	Long     int    `json:"long"`
+
+	Does   string `json:"does"`   // what else a hit does to the hero, see suffer
+	DC     int    `json:"dc"`     // to resist that, or to break free
+	Held   string `json:"held"`   // the damage to a hero in its grip, whom it also hits more easily
+	Sly    string `json:"sly"`    // more damage when it has advantage
+	Charge string `json:"charge"` // more damage after a run of four squares, which also knocks the hero down
+	Pull   int    `json:"pull"`   // drags the hero closer; feet and squares, as above
+	Alone  bool   `json:"alone"`  // takes the whole turn
+}
+
+// Trick is a power that a hero resists with a save instead of being hit.
+type Trick struct {
+	Name  string `json:"name"`
+	Save  string `json:"save"`
+	DC    int    `json:"dc"`
+	Dmg   string `json:"dmg"` // only when the save fails
+	Type  string `json:"type"`
+	Does  string `json:"does"`
+	Range int    `json:"range"`
+	Ready int    `json:"ready"` // the d6 roll that brings it back, or 0 for once a fight
+	All   bool   `json:"all"`   // everyone hears it
+	Conc  bool   `json:"conc"`
 }
 
 type Monster struct {
@@ -196,6 +218,12 @@ type Monster struct {
 	Metal     bool     `json:"metal"`     // holds or wears some
 	Unnatural bool     `json:"unnatural"` // undead, fiend or fey
 	Fortitude bool     `json:"fortitude"`
+	Opener    *Blow    `json:"opener"` // comes first, until the hero suffers from it
+	Extra     *Blow    `json:"extra"`  // once more each turn, from anywhere
+	Trick     *Trick   `json:"trick"`
+	Fury      string   `json:"fury"`  // attacks better once "own" blood flows, or "theirs"
+	Parry     int      `json:"parry"` // AC against one blow each round
+	Swaps     bool     `json:"swaps"` // pulls a friend in front of itself
 	Immune    []string `json:"immune"`
 	Resist    []string `json:"resist"`
 	Weak      []string `json:"weak"`
@@ -243,7 +271,16 @@ func init() {
 		m.Attack.Range = cmp.Or(m.Attack.Range, 5) / 5
 		m.Attack.Long = m.Attack.Range
 		if m.Shot != nil {
-			m.Shot.Range, m.Shot.Long = m.Shot.Range/5, m.Shot.Long/5
+			m.Shot.Range, m.Shot.Long, m.Shot.Pull = m.Shot.Range/5, m.Shot.Long/5, m.Shot.Pull/5
+		}
+		for _, x := range []*Blow{m.Opener, m.Extra} {
+			if x != nil {
+				x.Range = cmp.Or(x.Range, 5) / 5
+				x.Long = x.Range
+			}
+		}
+		if m.Trick != nil {
+			m.Trick.Range /= 5
 		}
 		rules.Monsters[id] = m
 	}
@@ -669,6 +706,9 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 		s.fist = Attack{ID: "form", Name: a.Name, Hit: a.Hit, Dmg: a.Dmg, Ability: "str", Type: a.Type, Mastery: "", Range: 1, Long: 1, pack: form.Pack}
 		s.AC, s.Speed, s.Attacks, s.AttacksPerTurn = form.AC, form.Speed/5, []Attack{s.fist}, 1
 		s.Cantrips, s.Spells, s.Breath = nil, nil, ""
+	}
+	if x := effects.find("drained"); x != nil {
+		s.HPMax = max(1, s.HPMax-x.N)
 	}
 	if effects.has("longstrider") {
 		s.Speed += 2

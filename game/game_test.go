@@ -103,8 +103,8 @@ func press(g *Party, s *Seat) Action {
 	if t.Action == 0 && t.Attacks == 0 {
 		return Action{Type: "end"}
 	}
-	if len(b.Aims[sh.Attacks[0].ID]) == 0 && t.Steps > 0 {
-		if to := closer(g, s, t.Steps); to != g.Combat.Spots[s.ID] {
+	if len(b.Aims[sh.Attacks[0].ID]) == 0 && g.steps(s) > 0 {
+		if to := closer(g, s, g.steps(s)); to != g.Combat.Spots[s.ID] {
 			return Action{Type: "walk", At: &to}
 		}
 	}
