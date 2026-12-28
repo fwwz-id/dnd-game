@@ -82,6 +82,7 @@ type Seat struct {
 	Muse        int            `json:"muse"`     // the size of that die
 	Rested      bool           `json:"rested"`   // slept and has not fought since
 	Manual      bool           `json:"manual"`   // taps to roll their own dice
+	Wary        bool           `json:"wary"`     // caught a friend stealing, and watches their things until they sleep
 }
 
 type Foe struct {
@@ -241,7 +242,7 @@ func NewSeat(h *Hero, id, player string) *Seat {
 
 // restore gives everything back, as after a long rest.
 func (s *Seat) restore() {
-	s.Effects, s.Conc, s.Saves, s.Dead = nil, "", [2]int{}, false
+	s.Effects, s.Conc, s.Saves, s.Dead, s.Wary = nil, "", [2]int{}, false, false
 	sh := s.Sheet()
 	s.Rested = true
 	s.HP, s.Slots, s.Free, s.Uses = sh.HPMax, slices.Clone(sh.Slots), maps.Clone(sh.Free), freshUses(s.Hero, sh)

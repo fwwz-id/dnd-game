@@ -484,7 +484,7 @@ func (g *Party) tools(actor *Seat) []Tool {
 			}
 			return "", nil
 		})
-	add("give_item", "Give a hero a small story item, a weapon or armor, or a little gold, that came from the scene. Use negative gold when they pay.",
+	add("give_item", "Give a hero a small story item, a weapon or armor, or a little gold, that came from the scene, never something that another hero owns. Use negative gold when they pay.",
 		schema{"hero": text("Hero id"), "item": text("Item name, or empty"), "gear": oneOf("What the item counts as, when heroes can fight with it or wear it", append(slices.Sorted(maps.Keys(gearNames)), "none")...), "gold": num("Gold, from -200 to 25")}, []string{"item", "gear", "gold"},
 		func(in args) (string, error) {
 			s, err := hero(in.Hero)
@@ -523,6 +523,43 @@ func (g *Party) tools(actor *Seat) []Tool {
 			}
 			g.log(Entry{T: "event", Fresh: true, With: name, Text: g.tr("%s no longer has %s.", "%s udah nggak punya %s.", s.Hero.Name, name)})
 			return "", nil
+		})
+	// Both move a thing for good, so it never ends up in two packs.
+	between := func(in args) (*Seat, Action, error) {
+		x, err := hero(in.Hero)
+		if err != nil {
+			return nil, Action{}, err
+		}
+		act := Action{Target: x.ID, Item: in.Item, Amount: int(in.Gold)}
+		if in.Item == "" {
+			act.Kind = "gold"
+		} else if strings.Contains(strings.ToLower(in.Item), "healing potion") {
+			act.Kind = "potion"
+		}
+		return x, act, nil
+	}
+	tried := false
+	add("steal", fmt.Sprintf("%s secretly takes one thing or some gold from another hero. The engine rolls Sleight of Hand against the other hero’s Perception, so do not call ability_check for it. If it works, the thing moves from one pack to the other.", actor.Hero.Name),
+		schema{"hero": text("Id of the hero who is robbed"), "item": text("Its name, exactly as on their sheet. Empty for gold"), "gold": num("How much gold, when they steal gold")}, []string{"item", "gold"},
+		func(in args) (string, error) {
+			if tried {
+				return "", errors.New("They already tried to steal. Narrate how it went.")
+			}
+			x, act, err := between(in)
+			if err == nil {
+				err = g.steal(actor, x, act)
+			}
+			tried = err == nil
+			return "", err
+		})
+	add("hand_over", fmt.Sprintf("%s gives one of their own things or some of their gold to another hero.", actor.Hero.Name),
+		schema{"hero": text("Id of the hero who gets it"), "item": text("Its name, exactly as on the giver’s sheet. Empty for gold"), "gold": num("How much gold, when they give gold")}, []string{"item", "gold"},
+		func(in args) (string, error) {
+			_, act, err := between(in)
+			if err == nil {
+				err = g.give(actor, act)
+			}
+			return "", err
 		})
 	add("rest", "The party rests. A short rest is an hour, a long rest is a night and needs somewhere safe.",
 		schema{"kind": oneOf("Kind", "short", "long")}, nil,
