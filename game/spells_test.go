@@ -7,10 +7,14 @@ import (
 	"testing"
 )
 
-// caster faces a monster at two squares with some spells, at level 3.
+// caster faces a monster at two squares with some spells, at level 3, or 5 when a spell needs it.
 func caster(t *testing.T, cls, monster string, spells ...string) (*Party, *Seat, *Foe) {
 	t.Helper()
-	h := hero(t, "human", cls, "soldier", 900)
+	xp := 900
+	if slices.ContainsFunc(spells, func(id string) bool { return rules.Spells[id].Level > 2 }) {
+		xp = 6500
+	}
+	h := hero(t, "human", cls, "soldier", xp)
 	for _, id := range spells {
 		if rules.Spells[id].Level == 0 {
 			h.Cantrips = append([]string{id}, h.Cantrips...)
@@ -24,7 +28,7 @@ func caster(t *testing.T, cls, monster string, spells ...string) (*Party, *Seat,
 			t.Fatalf("a %s cannot learn %s", cls, id)
 		}
 	}
-	g.Seats[0].Slots = []int{9, 9}
+	g.Seats[0].Slots = []int{9, 9, 9}[:max(2, len(g.Seats[0].Slots))]
 	return g, g.Seats[0], f
 }
 
@@ -372,4 +376,142 @@ func TestSmiteSpells(t *testing.T) {
 			t.Errorf("%s hurts only once", x[1])
 		}
 	}
+}
+
+func TestLevelThreeSpells(t *testing.T) {
+	g, s, f := caster(t, "wizard", "ogre", "haste", "slow", "hypnotic-pattern", "fear", "lightning-bolt", "stinking-cloud", "blink", "fly")
+	pal := g.Seats[1]
+	s.Slots = []int{9, 9, 9}
+
+	ac, steps := pal.Sheet().AC, pal.Sheet().Speed
+	cast(t, g, s, Action{Spell: "haste", Target: pal.ID})
+	if x := pal.Sheet(); x.AC != ac+2 || x.Speed != 2*steps {
+		t.Errorf("hasted: AC %d, %d squares", x.AC, x.Speed)
+	}
+	g.endConc(s)
+	if !pal.Effects.has("weary") {
+		t.Error("nobody is tired after Haste")
+	}
+
+	curse3 := func(spell string) {
+		t.Helper()
+		g.Combat.Spots[f.ID], g.Combat.Spots[s.ID], g.Combat.Spots[pal.ID] = at(4, 4), at(4, 6), at(0, 9)
+		for range 200 {
+			s.Slots = []int{9, 9, 9}
+			if cast(t, g, s, Action{Spell: spell}); f.Effects.has(rules.Spells[spell].Effect) {
+				return
+			}
+		}
+		t.Fatalf("%s never works", spell)
+	}
+	curse3("slow")
+	if f.ac() != f.monster().AC-2 {
+		t.Error("a slow foe is as hard to hit as before")
+	}
+	curse3("hypnotic-pattern")
+	if g.hurtFoe(f, 1, "fire"); f.Effects.has("dazzled") {
+		t.Error("pain does not wake the foe")
+	}
+	curse3("fear")
+	was := apart(g.Combat.Spots[f.ID], g.Combat.Spots[s.ID])
+	if g.foeTurn(f); apart(g.Combat.Spots[f.ID], g.Combat.Spots[s.ID]) <= was {
+		t.Error("a frightened foe stays")
+	}
+	g.endConc(s)
+
+	g.Combat.Spots[f.ID] = at(4, 1)
+	cast(t, g, s, Action{Spell: "lightning-bolt"})
+	if f.HP >= 499 {
+		t.Error("the bolt does not reach the far side")
+	}
+	for range 100 {
+		if f.HP = 500; told(g, "too sick") {
+			break
+		}
+		g.Combat.Spots[f.ID], s.Slots = at(4, 1), []int{9, 9, 9}
+		cast(t, g, s, Action{Spell: "stinking-cloud"})
+		g.foeTurn(f)
+	}
+	if !told(g, "too sick") {
+		t.Error("the cloud smells of roses")
+	}
+
+	s.Effects.add(Effect{ID: "away"})
+	pal.HP = 0
+	if hp := s.HP; len(g.prey()) > 0 {
+		t.Error("a foe finds a hero who has left the world")
+	} else if g.foeTurn(f); s.HP != hp {
+		t.Error("a foe hits a hero who has left the world")
+	}
+}
+
+func TestGuardiansAndRevival(t *testing.T) {
+	g, s, f := caster(t, "cleric", "ogre", "spirit-guardians", "revivify", "beacon-of-hope")
+	pal := g.Seats[1]
+	s.Slots = []int{9, 9, 9}
+	cast(t, g, s, Action{Spell: "spirit-guardians"})
+	if f.HP == 500 {
+		t.Error("the spirits spare a foe next to them")
+	}
+	hp := f.HP
+	if g.guard(s); f.HP != hp {
+		t.Error("the spirits strike twice in a turn")
+	}
+	if g.linger(f); f.HP == hp {
+		t.Error("the spirits rest")
+	}
+	g.Combat.Spots[pal.ID], g.Combat.Spots[s.ID] = at(3, 6), at(4, 6)
+	fresh(g, s)
+	if _, err := g.cast(s, Action{Spell: "revivify"}); err == nil {
+		t.Error("raising the living")
+	}
+	pal.HP = 0
+	g.die(pal)
+	if cast(t, g, s, Action{Spell: "revivify"}); pal.Dead || pal.HP != 1 {
+		t.Errorf("dead %v, %d HP", pal.Dead, pal.HP)
+	}
+}
+
+func TestCounterspell(t *testing.T) {
+	g, s, f := caster(t, "wizard", "cultist-fanatic", "counterspell")
+	for range 100 {
+		s.Slots = []int{0, 0, 9}
+		f.Breath, g.Combat.Reacted, s.Effects = true, nil, nil
+		if g.trick(f, s); told(g, "breaks the spell") {
+			return
+		}
+	}
+	t.Error("no spell is ever broken")
+}
+
+func TestStrikesOfLevelFive(t *testing.T) {
+	g, f := arena(t, "ogre", at(4, 4), []int{at(4, 5)}, hero(t, "human", "monk", "soldier", 6500))
+	s := g.Seats[0]
+	for range 200 {
+		fresh(g, s)
+		s.Uses["focus"] = 5
+		s.Effects.drop("trick")
+		if err := g.useAbility(s, Action{ID: "trick:stun"}); err != nil {
+			t.Fatal(err)
+		}
+		if g.strike(s, f, s.Sheet().Attacks[0]); f.Effects.has("stunned") {
+			break
+		}
+	}
+	if !f.Effects.has("stunned") || s.Uses["focus"] != 4 {
+		t.Errorf("%v, %d focus left", f.Effects, s.Uses["focus"])
+	}
+	g, f = arena(t, "ogre", at(4, 4), []int{at(4, 5), at(4, 3)}, hero(t, "human", "rogue", "soldier", 6500), hero(t, "human", "fighter", "soldier", 6500))
+	s = g.Seats[0]
+	for range 200 {
+		fresh(g, s)
+		s.Effects.drop("trick")
+		if err := g.useAbility(s, Action{ID: "trick:trip"}); err != nil {
+			t.Fatal(err)
+		}
+		if g.strike(s, f, s.Sheet().Attacks[0]); f.Effects.has("prone") {
+			return
+		}
+	}
+	t.Error("the rogue never trips anyone")
 }

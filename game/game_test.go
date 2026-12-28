@@ -87,7 +87,7 @@ func press(g *Party, s *Seat) Action {
 		if sp.hostile() && len(b.Aims[id]) == 0 && (len(b.Areas[id]) == 0 || b.Areas[id][0].score < 10) {
 			continue
 		}
-		odd := slices.Contains([]string{"story", "smite", "reaction"}, sp.Kind) || sp.Slow || sp.Effect == "stable" && g.dying(s) == nil ||
+		odd := slices.Contains([]string{"story", "smite", "reaction"}, sp.Kind) || sp.Slow || sp.Effect == "revive" && !slices.ContainsFunc(g.Seats, func(x *Seat) bool { return x.Dead && g.touches(s, x, 1) == nil }) || sp.Effect == "stable" && g.dying(s) == nil ||
 			sp.Effect == "bond" || sp.Effect == "shillelagh" && sh.staff() == nil || sp.Effect != "" && s.Effects.has(sp.Effect)
 		if !odd && s.canCast(id) && !s.Effects.has("rage", "form") && (sp.Bonus && t.Bonus > 0 || !sp.Bonus && t.Action > 0 && !t.Surged) && !(sp.Level > 0 && t.Cast && s.Free[id] == 0) {
 			act := Action{Type: "cast", Spell: id}

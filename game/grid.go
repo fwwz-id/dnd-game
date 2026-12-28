@@ -178,7 +178,7 @@ func (c *Combat) thorny(sq int) bool {
 
 // prick hurts whoever comes onto a square full of thorns.
 func (g *Party) prick(id string) {
-	if !g.Combat.thorny(g.Combat.Spots[id]) {
+	if !g.Combat.thorny(g.Combat.Spots[id]) || slices.ContainsFunc(g.bodies(), func(b body) bool { return b.id == id && b.out.has("flying") }) {
 		return
 	}
 	dmg := roll("2d4", false)
@@ -194,7 +194,7 @@ func (g *Party) prick(id string) {
 // foesOf is who could hit someone that walks away from them.
 func (g *Party) foesOf(hero bool) (all []body) {
 	for _, b := range g.bodies() {
-		if b.hero != hero && b.able && !b.out.has("addled") && !slices.Contains(g.Combat.Reacted, b.id) {
+		if b.hero != hero && b.able && !b.out.has("addled", "sluggish") && !slices.Contains(g.Combat.Reacted, b.id) {
 			all = append(all, b)
 		}
 	}
@@ -234,7 +234,7 @@ func (g *Party) ways(id string, steps int, free bool) map[int]way {
 				continue
 			}
 			w := way{cost: max(1, toll[sq]), from: at}
-			if t := c.tile(sq); t >= 'a' && t <= 'z' {
+			if t := c.tile(sq); t >= 'a' && t <= 'z' && !me.out.has("flying") {
 				w.cost = max(2, w.cost)
 			}
 			if c.thorny(sq) {
@@ -335,6 +335,7 @@ func (g *Party) move(s *Seat, to int) error {
 	t.Walked = true
 	g.rise(s)
 	t.Steps -= g.walk(s.ID, ways, to, free, func() bool { return s.HP > 0 && !s.Effects.has("prone", "grappled") })
+	g.guard(s)
 	return nil
 }
 
@@ -452,13 +453,21 @@ func (g *Party) aim(s *Seat, f *Foe, a Attack) (Aim, error) {
 		(a.pack && g.beside(to, s)) || (has("prone") && near) || f.helped(s) ||
 		s.Effects.has("hidden", "steady", "invisible") || (s.Effects.has("reckless") && a.Ability == "str") || (a.spell && s.Effects.has("sorcery")) || (f.held(s) && s.Hero.grappler())
 	minus := a.unwieldy || s.Effects.has("poisoned", "restrained", "prone") || (s.Effects.has("grappled") && !s.heldBy(f)) || (has("prone") && !near) || n > a.Range || (shot && g.pressed(true, from))
-	out := Aim{Need: clamp(f.monster().AC+cover-a.Hit, 2, 20), Cover: cover}
+	out := Aim{Need: clamp(f.ac()+cover-a.Hit, 2, 20), Cover: cover}
 	if plus && !minus {
 		out.Adv = 1
 	} else if minus && !plus {
 		out.Adv = -1
 	}
 	return out, nil
+}
+
+// ac is how hard a foe is to hit.
+func (f *Foe) ac() int {
+	if f.Effects.has("sluggish") {
+		return f.monster().AC - 2
+	}
+	return f.monster().AC
 }
 
 // helped reports whether a friend of the hero is distracting this foe.
@@ -550,6 +559,7 @@ type Area struct {
 
 // cells is the squares that a shape covers and that its origin can see.
 func (c *Combat) cells(shape string, size, from, at int) (out []int) {
+	long := cmp.Or(size, 3) // of a cone
 	eye, spot := middle(from), point{float64(at % (cols + 1)), float64(at / (cols + 1))}
 	for sq := range cols * rows {
 		p, in := middle(sq), false
@@ -562,9 +572,9 @@ func (c *Combat) cells(shape string, size, from, at int) (out []int) {
 			case shape == "wave": // a cube of three squares beside the hero
 				in = max(x-2*dx, 2*dx-x) <= 1 && max(y-2*dy, 2*dy-y) <= 1
 			case dx == 0 || dy == 0:
-				in = ahead >= 1 && ahead <= 3 && side <= min(1, ahead-1)
+				in = ahead >= 1 && ahead <= long && side <= min(long/2, ahead-1)
 			default:
-				in = x*dx >= 1 && y*dy >= 1 && ahead <= 4
+				in = x*dx >= 1 && y*dy >= 1 && ahead <= long*4/3
 			}
 		case "line": // two squares wide
 			x, y := sq%cols-from%cols, sq/cols-from/cols
@@ -666,10 +676,15 @@ type plan struct {
 	score int
 }
 
+// prey is who a foe can go after: the standing heroes who are in this world.
+func (g *Party) prey() []*Seat {
+	return slices.DeleteFunc(g.standing(), func(s *Seat) bool { return s.Effects.has("away") })
+}
+
 // think finds the best square to attack from. A foe with nobody in reach gets no target.
 func (g *Party) think(f *Foe, ways map[int]way) (best plan) {
 	c, m, here := g.Combat, f.monster(), g.Combat.Spots[f.ID]
-	up := g.standing()
+	up := g.prey()
 	rand.Shuffle(len(up), func(i, j int) { up[i], up[j] = up[j], up[i] })
 	best = plan{to: here, score: -1000}
 	for sq, w := range ways {
@@ -723,7 +738,7 @@ func (g *Party) chase(f *Foe, steps int) (map[int]way, int) {
 	ways := g.ways(f.ID, 99, f.monster().Nimble)
 	goal, cost := here, 999
 	for sq, w := range ways {
-		for _, s := range g.standing() {
+		for _, s := range g.prey() {
 			if n := w.cost + 10*apart(sq, g.Combat.Spots[s.ID]); n < cost && (sq == here || g.open(sq)) {
 				goal, cost = sq, n
 			}
@@ -768,7 +783,10 @@ func (g *Party) foeTurn(f *Foe) {
 		return e.ID == "grappled" && (err != nil || s.HP <= 0 || s.Effects.has(helpless...) || apart(at[s.ID], at[f.ID]) > 1)
 	})
 	defer f.shake()
-	if f.Effects.has("turned") {
+	if g.linger(f) || !f.alive() {
+		return
+	}
+	if f.Effects.has("turned", "afraid") {
 		g.event("", "%s backs away in fear.", "%s mundur ketakutan.", f.Name)
 		ways, to, far := g.ways(f.ID, m.Speed/5, m.Nimble), at[f.ID], -1
 		for sq := range cols * rows {
@@ -776,7 +794,7 @@ func (g *Party) foeTurn(f *Foe) {
 				continue
 			}
 			n := 99
-			for _, s := range g.standing() {
+			for _, s := range g.prey() {
 				n = min(n, apart(sq, at[s.ID]))
 			}
 			if n > far {
@@ -786,11 +804,11 @@ func (g *Party) foeTurn(f *Foe) {
 		g.walk(f.ID, ways, to, true, f.alive) // a hit would end the fear, so nobody strikes after them
 		return
 	}
-	if f.Effects.has("laughing") || f.Effects.has(helpless...) {
+	if f.Effects.has("laughing", "dazzled") || f.Effects.has(helpless...) {
 		g.event("", "%s cannot act.", "%s nggak bisa ngapa-ngapain.", f.Name)
 		return
 	}
-	for _, s := range g.standing() {
+	for _, s := range g.prey() {
 		if cover, ok := g.sight(at[f.ID], at[s.ID]); ok && cover < 5 && s.Effects.has("hidden") {
 			s.Effects.drop("hidden")
 			g.event("", "%s spots %s.", "%s ngeliat %s.", f.Name, s.Hero.Name)
@@ -805,6 +823,9 @@ func (g *Party) foeTurn(f *Foe) {
 	}
 	if f.Effects.has("slowed") {
 		steps = max(0, steps-2)
+	}
+	if f.Effects.has("sluggish") {
+		steps /= 2
 	}
 	defer func() {
 		f.Effects.drop("prone", "poisoned", "slowed")
@@ -828,16 +849,16 @@ func (g *Party) foeTurn(f *Foe) {
 		}
 	}
 	count := m.Count
-	if solo {
+	if solo || f.Effects.has("sluggish") {
 		count = 1
 	}
 	if m.Trick != nil {
 		f.Breath = f.Breath || m.Trick.Ready > 0 && d(6) >= m.Trick.Ready
-		if m.Trick.Range > 1 && g.trick(f, g.standing()...) {
+		if m.Trick.Range > 1 && g.trick(f, g.prey()...) {
 			ways := g.ways(f.ID, steps, m.Nimble)
 			if p := g.think(f, ways); p.who != nil {
 				go_(ways, p.to)
-			} else if len(g.standing()) > 0 {
+			} else if len(g.prey()) > 0 {
 				go_(g.chase(f, steps))
 			}
 			return
@@ -847,7 +868,7 @@ func (g *Party) foeTurn(f *Foe) {
 		ways := g.ways(f.ID, steps, m.Nimble)
 		p := g.think(f, ways)
 		if p.who == nil {
-			if i > 0 || steps == 0 || len(g.standing()) == 0 {
+			if i > 0 || steps == 0 || len(g.prey()) == 0 {
 				return
 			}
 			ways, to := g.chase(f, 2*steps)
@@ -900,7 +921,7 @@ func (g *Party) breathe(f *Foe, ways map[int]way, walk func(map[int]way, int) bo
 		dmg = (dmg + 1) / 2
 	}
 	g.event("fight", "%s uses %s!", "%s pakai %s!", f.Name, b.Name)
-	for _, s := range g.standing() {
+	for _, s := range g.prey() {
 		if best.hits(s.ID) {
 			g.blast(s, dmg, b.Save, b.DC, b.Type, b.Name, f.Name)
 		}
@@ -924,6 +945,9 @@ func (g *Party) trick(f *Foe, on ...*Seat) bool {
 		on = on[rand.IntN(len(on)):][:1]
 	}
 	g.event("fight", "%s uses %s!", "%s pakai %s!", f.Name, k.Name)
+	if k.Spell && g.counter(f) {
+		return true
+	}
 	for _, s := range on {
 		if g.heroSave(s, k.Save, k.DC, k.Name, false) {
 			if k.All {
@@ -941,13 +965,86 @@ func (g *Party) trick(f *Foe, on ...*Seat) bool {
 	return true
 }
 
+// counter lets a hero break a foe's spell with Counterspell.
+func (g *Party) counter(f *Foe) bool {
+	const id = "counterspell"
+	for _, s := range g.prey() {
+		if _, seen := g.sight(g.Combat.Spots[s.ID], g.Combat.Spots[f.ID]); !seen || !g.ready(s, id) {
+			continue
+		}
+		s.paySlot(id)
+		g.Combat.Reacted = append(g.Combat.Reacted, s.ID)
+		if !f.save("con", s.Sheet().SpellDC) {
+			g.event("good", "%s breaks the spell before it works (Counterspell).", "%s ngegagalin mantra itu sebelum jadi (Counterspell).", s.Hero.Name)
+			return true
+		}
+		g.event("", "%s tries to break the spell, but it holds (Counterspell).", "%s nyoba ngegagalin mantra itu, tapi nggak mempan (Counterspell).", s.Hero.Name)
+	}
+	return false
+}
+
+// linger is what the magic around a foe does to it at the start of its turn. It reports true when the foe loses the turn.
+func (g *Party) linger(f *Foe) (sick bool) {
+	for _, s := range g.Seats {
+		if id := s.Conc; f.alive() && slices.Contains(g.Combat.Zones[s.ID], g.Combat.Spots[f.ID]) {
+			if g.burn(s, f, id) && rules.Spells[id].Effect == "poisoned" {
+				g.event("", "%s is too sick to act.", "%s mual sampai nggak bisa ngapa-ngapain.", f.Name)
+				sick = true
+			}
+		}
+	}
+	for _, s := range g.standing() {
+		if f.alive() && s.guards(g, f) {
+			g.burn(s, f, "spirit-guardians")
+			f.Effects.add(Effect{ID: "slowed"})
+		}
+	}
+	return sick
+}
+
+// burn is one touch of a lasting spell. It reports whether the foe failed its save.
+func (g *Party) burn(s *Seat, f *Foe, spell string) bool {
+	sp := rules.Spells[spell]
+	dmg, saved := 0, f.save(sp.Save, s.Sheet().SpellDC)
+	if sp.Dmg != "" {
+		dmg = roll(sp.more(sp.Dmg, s.Up), false)
+	}
+	if saved && !sp.Half {
+		dmg = 0
+	} else if saved {
+		dmg /= 2
+	}
+	if dmg > 0 {
+		g.event("", "%s hurts %s for %d damage.", "%s nyakitin %s, %d damage.", sp.Name, f.Name, dmg)
+		g.hurtFoe(f, dmg, sp.Type)
+	}
+	if !saved && f.alive() && sp.Effect == "prone" && !f.Effects.has("prone") {
+		g.condition(f, Effect{ID: "prone"})
+	}
+	return !saved
+}
+
+// guards reports whether a foe is close to a hero with spirits around them.
+func (s *Seat) guards(g *Party, f *Foe) bool {
+	return s.Effects.has("guardians") && apart(g.Combat.Spots[s.ID], g.Combat.Spots[f.ID]) <= 3
+}
+
+// guard lets the spirits around the acting hero touch the foes they have come close to, once a turn.
+func (g *Party) guard(s *Seat) {
+	for _, f := range g.Combat.living() {
+		if s.guards(g, f) && g.Combat.Turn.once("guard:"+f.ID) {
+			g.burn(s, f, "spirit-guardians")
+		}
+	}
+}
+
 // extra is the blow that a foe has left at the end of its turn, unless it is busy holding someone with magic.
 func (g *Party) extra(f *Foe) {
 	at := g.Combat.Spots
 	if !f.alive() || len(g.Seats) == 1 || slices.ContainsFunc(g.Seats, func(s *Seat) bool { return s.bound(f) }) {
 		return
 	}
-	for _, s := range g.standing() {
+	for _, s := range g.prey() {
 		if _, seen := g.sight(at[f.ID], at[s.ID]); seen {
 			g.event("fight", "%s uses %s!", "%s pakai %s!", f.Name, f.monster().Extra.Name)
 			g.foeStrike(f, s, *f.monster().Extra)
@@ -1185,7 +1282,7 @@ func (g *Party) rebuke(s *Seat, f *Foe) {
 
 // heckler is a bard who can spoil a foe's attack with Cutting Words.
 func (g *Party) heckler() *Seat {
-	for _, s := range g.standing() {
+	for _, s := range g.prey() {
 		if s.Hero.is("bard", 3) && s.Uses["inspire"] > 0 && !slices.Contains(g.Combat.Reacted, s.ID) && !s.Effects.has(idle...) {
 			return s
 		}

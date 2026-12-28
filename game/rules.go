@@ -115,7 +115,7 @@ type Class struct {
 
 // Spell kinds: attack | save | missile | heal | ward | control | mark | story, and
 // smite (part of an attack), reaction (happens by itself), step (to another square),
-// push, heat and spikes.
+// push, heat, spikes, and zone (an area that hurts foes at the start of their turns).
 // Up is the extra dice per higher slot. Areas are a cone or a wave from the hero,
 // or a ball or cube further away.
 type Spell struct {
@@ -199,6 +199,7 @@ type Trick struct {
 	Ready int    `json:"ready"` // the d6 roll that brings it back, or 0 for once a fight
 	All   bool   `json:"all"`   // everyone hears it
 	Conc  bool   `json:"conc"`
+	Spell bool   `json:"spell"`
 }
 
 type Monster struct {
@@ -680,6 +681,9 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 			s.Free[id]++
 		}
 	}
+	if h.is("paladin", 5) {
+		s.Free["find-steed"]++
+	}
 	s.Spells = union(s.Spells, slices.Sorted(maps.Keys(s.Free)))
 	if c.Slots != nil {
 		s.Slots = slices.Clone(c.Slots[h.Level])
@@ -715,6 +719,15 @@ func NewSheet(h *Hero, effects Effects) *Sheet {
 	}
 	if effects.has("jumping") {
 		s.Speed += 4
+	}
+	if effects.has("flying") {
+		s.Speed = max(s.Speed, 12)
+	}
+	if effects.has("hasted") {
+		s.Speed, s.AC = 2*s.Speed, s.AC+2
+	}
+	if effects.has("energyward") {
+		s.Resist = union(s.Resist, []string{"acid", "cold", "fire", "lightning", "thunder"})
 	}
 	if effects.has("antidote") {
 		s.Resist = union(s.Resist, []string{"poison"})

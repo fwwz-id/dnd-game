@@ -109,7 +109,7 @@ func heroLine(s *Seat) string {
 	for _, e := range s.Effects {
 		if e.ID == "form" {
 			state = append(state, "in the shape of an animal: "+rules.Monsters[e.Src].Name)
-		} else if e.ID != "meta" {
+		} else if e.ID != "meta" && e.ID != "trick" {
 			state = append(state, e.ID)
 		}
 	}

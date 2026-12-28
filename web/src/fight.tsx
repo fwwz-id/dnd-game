@@ -55,6 +55,7 @@ export function Board({ f }: { f: Fight }) {
   const thorns = new Set(Object.values(c.spikes || {}).flat());
   return <div class="board8">{art}
     {[...thorns].map(sq => <i key={sq} class="sq thorn" style={at(sq)}>✹</i>)}
+    {[...new Set(Object.values(c.zones || {}).flat())].map(sq => <i key={sq} class="sq zone" style={at(sq)} />)}
     {reach.map(q => <button key={q.at} class="sq go" style={at(q.at)} aria-label={t`Walk ${q.cost} squares`} onClick={() => { f.begin(); f.setMode({ is: 'walk', to: q.at }); }} />)}
     {near.map(sq => <i key={sq} class="sq reach" style={at(sq)} />)}
     {area?.cells.map(sq => <i key={sq} class={`sq ${steps ? 'goal' : 'area'}`} style={at(sq)} />)}
