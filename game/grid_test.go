@@ -22,7 +22,7 @@ func arena(t *testing.T, monster string, foe int, spots []int, heroes ...*Hero) 
 	f.HP, f.Max, f.Breath = 500, 500, false
 	c.Map, c.Reacted = slices.Repeat([]string{"........"}, rows), nil
 	for i, s := range g.Seats {
-		s.HP = 500
+		s.HP, s.Effects = 500, nil
 		c.Spots[s.ID] = spots[i]
 	}
 	c.Spots[f.ID] = foe

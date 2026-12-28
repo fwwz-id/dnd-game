@@ -21,7 +21,7 @@ func until(t *testing.T, g *Party, f *Foe, what string, done func() bool) {
 }
 
 func TestMonstersAreSound(t *testing.T) {
-	does := []string{"", "grappled", "restrained", "prone", "poisoned", "paralyzed", "drained", "lured"}
+	does := []string{"", "grappled", "restrained", "prone", "poisoned", "paralyzed", "drained", "lured", "scared"}
 	for id, m := range rules.Monsters {
 		for _, b := range []*Blow{&m.Attack, m.Shot, m.Opener, m.Extra} {
 			if b != nil && (b.Range < 1 || !slices.Contains(does, b.Does) || (b.Does == "grappled" || b.Does == "paralyzed") && b.DC == 0) {
@@ -61,7 +61,7 @@ func TestEveryMonsterFights(t *testing.T) {
 				sane(t, g)
 			}
 			for _, s := range g.Seats {
-				if s.Effects.has("grappled", "restrained", "prone", "poisoned", "paralyzed", "lured", "deaf") {
+				if s.Effects.has("grappled", "restrained", "prone", "poisoned", "paralyzed", "lured", "deaf", "scared", "braced") {
 					t.Errorf("%s: the fight still bothers a hero: %v", id, s.Effects)
 				}
 			}

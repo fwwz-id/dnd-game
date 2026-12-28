@@ -76,10 +76,8 @@ func (s *Sheet) attack(h *Hero, c *Class, options []string, shield bool, id, nam
 	if w.Versatile != "" && !shield {
 		a.Dmg = w.Versatile
 	}
-	if martialArts && h.Level >= 5 {
-		a.Dmg = "1d8"
-	} else if martialArts && a.Dmg != "1d8" {
-		a.Dmg = "1d6"
+	if die := h.martialDie(); martialArts && (die > 6 || a.Dmg != "1d8") {
+		a.Dmg = fmt.Sprintf("1d%d", die)
 	}
 	if slices.Contains(options, "great") && (w.Two || w.Versatile != "" && !shield) && !w.Ranged {
 		a.fix = func(v, _ int) int { return max(3, v) }

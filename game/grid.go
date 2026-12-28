@@ -88,6 +88,9 @@ func (g *Party) bodies() (all []body) {
 		}
 	}
 	for _, f := range g.Combat.living() {
+		if f.Effects.has("banished") {
+			continue
+		}
 		all = append(all, body{f.ID, false, at[f.ID], !f.Effects.has(idle...), f.monster().Attack.Range, f.Effects})
 	}
 	return all
@@ -194,7 +197,7 @@ func (g *Party) prick(id string) {
 // foesOf is who could hit someone that walks away from them.
 func (g *Party) foesOf(hero bool) (all []body) {
 	for _, b := range g.bodies() {
-		if b.hero != hero && b.able && !b.out.has("addled", "sluggish") && !slices.Contains(g.Combat.Reacted, b.id) {
+		if b.hero != hero && b.able && !b.out.has("addled", "sluggish", "confused", "dominated") && !slices.Contains(g.Combat.Reacted, b.id) {
 			all = append(all, b)
 		}
 	}
@@ -215,7 +218,7 @@ func (g *Party) ways(id string, steps int, free bool) map[int]way {
 		}
 	}
 	var watch []body
-	if !free && !me.out.has("hidden", "invisible") {
+	if !free && !me.out.has("hidden", "invisible", "unseen") {
 		watch = g.foesOf(me.hero)
 	}
 	found := map[int]way{me.at: {}}
@@ -317,6 +320,9 @@ func (g *Party) freeAttack(by, on string) {
 	f := g.Combat.Foes[i]
 	if s, err := g.Seat(on); err == nil {
 		g.event("fight", "%s walks away, so %s gets a free attack.", "%s pergi, jadi %s dapet satu serangan gratis.", s.Hero.Name, f.Name)
+		if s.Hero.has("escape") {
+			f.Effects.add(Effect{ID: "sapped"})
+		}
 		g.foeStrike(f, s, f.monster().Attack)
 	} else if s, err := g.Seat(by); err == nil {
 		g.event("fight", "%s walks away, so %s gets a free attack.", "%s pergi, jadi %s dapet satu serangan gratis.", f.Name, s.Hero.Name)
@@ -327,7 +333,7 @@ func (g *Party) freeAttack(by, on string) {
 // move walks the acting hero to a square.
 func (g *Party) move(s *Seat, to int) error {
 	t := g.Combat.Turn
-	free := t.Free || s.Effects.has("hidden", "invisible")
+	free := t.Free || s.Effects.has("hidden", "invisible", "unseen")
 	ways := g.ways(s.ID, g.steps(s), free)
 	if w, ok := ways[to]; !ok || w.cost == 0 || !g.open(to) {
 		return bad("You cannot get to that square now.")
@@ -438,6 +444,9 @@ type Aim struct {
 func (g *Party) aim(s *Seat, f *Foe, a Attack) (Aim, error) {
 	from, to := g.Combat.Spots[s.ID], g.Combat.Spots[f.ID]
 	n := apart(from, to)
+	if f.Effects.has("banished") {
+		return Aim{}, bad("That foe is not in this world now.")
+	}
 	if a.metal && !f.monster().Metal {
 		return Aim{}, bad("That foe has no metal on it.")
 	}
@@ -451,8 +460,8 @@ func (g *Party) aim(s *Seat, f *Foe, a Attack) (Aim, error) {
 	near, shot, has := n <= 1, a.Range > 1 && (a.Ranged || n > max(1, a.reach)), f.Effects.has
 	plus := has(helpless...) || has("outlined", "restrained", "exposed", "blinded") || slices.ContainsFunc(f.Effects, func(e Effect) bool { return e.ID == "vexed" && e.Src == s.ID }) ||
 		(a.pack && g.beside(to, s)) || (has("prone") && near) || f.helped(s) ||
-		s.Effects.has("hidden", "steady", "invisible") || (s.Effects.has("reckless") && a.Ability == "str") || (a.spell && s.Effects.has("sorcery")) || (f.held(s) && s.Hero.grappler())
-	minus := a.unwieldy || s.Effects.has("poisoned", "restrained", "prone") || (s.Effects.has("grappled") && !s.heldBy(f)) || (has("prone") && !near) || n > a.Range || (shot && g.pressed(true, from))
+		s.Effects.has("hidden", "steady", "invisible", "unseen") || (s.Effects.has("reckless") && a.Ability == "str") || (a.spell && s.Effects.has("sorcery")) || (f.held(s) && s.Hero.grappler())
+	minus := a.unwieldy || s.Effects.has("poisoned", "scared", "restrained", "prone") || (s.Effects.has("grappled") && !s.heldBy(f)) || (has("prone") && !near) || n > a.Range || (shot && g.pressed(true, from))
 	out := Aim{Need: clamp(f.ac()+cover-a.Hit, 2, 20), Cover: cover}
 	if plus && !minus {
 		out.Adv = 1
@@ -676,6 +685,38 @@ type plan struct {
 	score int
 }
 
+// betray makes a foe attack the nearest of its own friends. It reports false when none is in reach.
+func (g *Party) betray(f *Foe, steps int) bool {
+	at, b := g.Combat.Spots, f.monster().Attack
+	ways := g.ways(f.ID, steps, true)
+	var x *Foe
+	to, cost := at[f.ID], 999
+	for _, o := range g.Combat.living() {
+		if o == f || o.Effects.has("banished") {
+			continue
+		}
+		for sq, w := range ways {
+			if apart(sq, at[o.ID]) <= b.Range && w.cost < cost && (sq == at[f.ID] || g.open(sq)) {
+				x, to, cost = o, sq, w.cost
+			}
+		}
+	}
+	if x == nil {
+		return false
+	}
+	if g.walk(f.ID, ways, to, true, f.alive); !f.alive() {
+		return true
+	}
+	if r := d20(b.Hit, false, false, false); r.Pick != 20 && r.Total < x.ac() {
+		g.event("good", "%s attacks its friend %s and misses.", "%s nyerang temannya sendiri, %s, tapi meleset.", f.Name, x.Name)
+	} else {
+		dmg := roll(b.Dmg, r.Pick == 20)
+		g.event("good", "%s attacks its friend %s for %d damage.", "%s nyerang temannya sendiri, %s, %d damage.", f.Name, x.Name, dmg)
+		g.hurtFoe(x, dmg, b.Type)
+	}
+	return true
+}
+
 // prey is who a foe can go after: the standing heroes who are in this world.
 func (g *Party) prey() []*Seat {
 	return slices.DeleteFunc(g.standing(), func(s *Seat) bool { return s.Effects.has("away") })
@@ -699,7 +740,7 @@ func (g *Party) think(f *Foe, ways map[int]way) (best plan) {
 			n := apart(sq, c.Spots[s.ID])
 			p := plan{to: sq, who: s, blow: m.Attack, score: 100 - 2*w.cost - w.rank%10000/4} // a free attack counts for 25
 			switch {
-			case n <= m.Attack.Range && !(f.Far && w.cost > 0):
+			case n <= m.Attack.Range && !(f.Far && w.cost > 0) && !(s.Effects.has("antilife") && m.Kind != "undead" && m.Kind != "armor"):
 				if f.Far {
 					p.score -= 60 // it would rather keep its distance
 				}
@@ -714,7 +755,7 @@ func (g *Party) think(f *Foe, ways map[int]way) (best plan) {
 			default:
 				continue
 			}
-			if s.Effects.has("hidden", "invisible") {
+			if s.Effects.has("hidden", "invisible", "unseen") {
 				p.score -= 30
 			}
 			if s.heldBy(f) {
@@ -767,7 +808,7 @@ func (g *Party) foeTurn(f *Foe) {
 	f.Effects.drop("addled")
 	f.run = 0
 	for _, s := range g.Seats {
-		s.free(f, "poisoned")
+		s.free(f, "poisoned", "braced")
 	}
 	for _, e := range slices.Clone(f.Effects) {
 		if sp := rules.Spells[e.Spell]; sp.Tick != "" {
@@ -783,7 +824,22 @@ func (g *Party) foeTurn(f *Foe) {
 		return e.ID == "grappled" && (err != nil || s.HP <= 0 || s.Effects.has(helpless...) || apart(at[s.ID], at[f.ID]) > 1)
 	})
 	defer f.shake()
+	if m.Regen > 0 && !f.Effects.has("scorched") && f.HP < f.Max && !solo {
+		f.HP = min(f.Max, f.HP+m.Regen)
+		g.event("", "The wounds of %s close again. Fire or acid would stop that.", "Luka %s nutup lagi. Api atau asam bisa ngehentiin itu.", f.Name)
+	}
+	f.Effects.drop("scorched")
 	if g.linger(f) || !f.alive() {
+		return
+	}
+	if how := d(10); f.Effects.has("dominated") || f.Effects.has("confused") && how <= 8 {
+		steps := m.Speed / 5
+		if !f.Effects.has("dominated") {
+			steps = 0
+		}
+		if how <= 6 && steps == 0 || !g.betray(f, steps) {
+			g.event("", "%s stumbles about and does nothing.", "%s linglung dan nggak ngapa-ngapain.", f.Name)
+		}
 		return
 	}
 	if f.Effects.has("turned", "afraid") {
@@ -804,7 +860,14 @@ func (g *Party) foeTurn(f *Foe) {
 		g.walk(f.ID, ways, to, true, f.alive) // a hit would end the fear, so nobody strikes after them
 		return
 	}
-	if f.Effects.has("laughing", "dazzled") || f.Effects.has(helpless...) {
+	if x := f.Effects.find("banished"); x != nil && d(4) == 1 && !slices.ContainsFunc(g.Combat.living(), func(o *Foe) bool { return !o.Effects.has("banished") }) {
+		if s, err := g.Seat(x.Src); err == nil { // nobody else is left, so the fight must go on
+			g.endConc(s)
+			g.event("", "%s is back in this world.", "%s balik ke dunia ini.", f.Name)
+		}
+		return
+	}
+	if f.Effects.has("laughing", "dazzled", "banished") || f.Effects.has(helpless...) {
 		g.event("", "%s cannot act.", "%s nggak bisa ngapa-ngapain.", f.Name)
 		return
 	}
@@ -827,6 +890,9 @@ func (g *Party) foeTurn(f *Foe) {
 	if f.Effects.has("sluggish") {
 		steps /= 2
 	}
+	if f.Effects.has("cowed") { // too scared to come closer
+		steps = 0
+	}
 	defer func() {
 		f.Effects.drop("prone", "poisoned", "slowed")
 		if i := slices.IndexFunc(f.Effects, func(e Effect) bool { return e.ID == "restrained" }); i >= 0 && f.save("str", cmp.Or(f.Effects[i].DC, 10)) {
@@ -843,18 +909,18 @@ func (g *Party) foeTurn(f *Foe) {
 		defer g.extra(f)
 	}
 	if m.Breath != nil {
-		f.Breath = f.Breath || d(6) >= 5
+		f.Breath = f.Breath || d(6) >= m.Breath.Ready
 		if f.Breath && g.breathe(f, g.ways(f.ID, steps, m.Nimble), go_) {
 			return
 		}
 	}
 	count := m.Count
-	if solo || f.Effects.has("sluggish") {
+	if solo || f.Effects.has("sluggish", "cowed") {
 		count = 1
 	}
 	if m.Trick != nil {
 		f.Breath = f.Breath || m.Trick.Ready > 0 && d(6) >= m.Trick.Ready
-		if m.Trick.Range > 1 && g.trick(f, g.prey()...) {
+		if m.Trick.Range > 1 && g.trick(f, g.prey()...) && !m.Trick.Quick {
 			ways := g.ways(f.ID, steps, m.Nimble)
 			if p := g.think(f, ways); p.who != nil {
 				go_(ways, p.to)
@@ -899,10 +965,10 @@ func (g *Party) breathe(f *Foe, ways map[int]way, walk func(map[int]way, int) bo
 	b, here := f.monster().Breath, g.Combat.Spots[f.ID]
 	to, best := here, Area{}
 	for sq, w := range ways {
-		if sq != here && !g.open(sq) {
+		if sq != here && (b.Area != "cone" || !g.open(sq)) {
 			continue
 		}
-		for _, a := range g.areas(sq, false, "cone", 0) {
+		for _, a := range g.areas(sq, false, b.Area, b.Size) {
 			if a.score -= w.cost; best.Hits == nil || a.score > best.score {
 				to, best = sq, a
 			}
@@ -916,6 +982,9 @@ func (g *Party) breathe(f *Foe, ways map[int]way, walk func(map[int]way, int) bo
 		return true
 	}
 	f.Breath = false
+	if b.Spell && g.counter(f) {
+		return true
+	}
 	dmg := roll(b.Dmg, false)
 	if len(g.Seats) == 1 {
 		dmg = (dmg + 1) / 2
@@ -985,17 +1054,19 @@ func (g *Party) counter(f *Foe) bool {
 
 // linger is what the magic around a foe does to it at the start of its turn. It reports true when the foe loses the turn.
 func (g *Party) linger(f *Foe) (sick bool) {
-	for _, s := range g.Seats {
-		if id := s.Conc; f.alive() && slices.Contains(g.Combat.Zones[s.ID], g.Combat.Spots[f.ID]) {
-			if g.burn(s, f, id) && rules.Spells[id].Effect == "poisoned" {
-				g.event("", "%s is too sick to act.", "%s mual sampai nggak bisa ngapa-ngapain.", f.Name)
-				sick = true
-			}
+	if f.Effects.has("banished") {
+		return false
+	}
+	for _, z := range slices.Clone(g.Combat.Fields) {
+		s, err := g.Seat(z.By)
+		if err == nil && f.alive() && slices.Contains(z.Cells, g.Combat.Spots[f.ID]) && g.burn(s, f, z.Spell, z.Up) && rules.Spells[z.Spell].Effect == "poisoned" {
+			g.event("", "%s is too sick to act.", "%s mual sampai nggak bisa ngapa-ngapain.", f.Name)
+			sick = true
 		}
 	}
 	for _, s := range g.standing() {
 		if f.alive() && s.guards(g, f) {
-			g.burn(s, f, "spirit-guardians")
+			g.burn(s, f, s.Conc, s.Up)
 			f.Effects.add(Effect{ID: "slowed"})
 		}
 	}
@@ -1003,11 +1074,11 @@ func (g *Party) linger(f *Foe) (sick bool) {
 }
 
 // burn is one touch of a lasting spell. It reports whether the foe failed its save.
-func (g *Party) burn(s *Seat, f *Foe, spell string) bool {
+func (g *Party) burn(s *Seat, f *Foe, spell string, up int) bool {
 	sp := rules.Spells[spell]
 	dmg, saved := 0, f.save(sp.Save, s.Sheet().SpellDC)
 	if sp.Dmg != "" {
-		dmg = roll(sp.more(sp.Dmg, s.Up), false)
+		dmg = roll(sp.more(sp.Dmg, up), false)
 	}
 	if saved && !sp.Half {
 		dmg = 0
@@ -1018,22 +1089,22 @@ func (g *Party) burn(s *Seat, f *Foe, spell string) bool {
 		g.event("", "%s hurts %s for %d damage.", "%s nyakitin %s, %d damage.", sp.Name, f.Name, dmg)
 		g.hurtFoe(f, dmg, sp.Type)
 	}
-	if !saved && f.alive() && sp.Effect == "prone" && !f.Effects.has("prone") {
-		g.condition(f, Effect{ID: "prone"})
+	if !saved && f.alive() && (sp.Effect == "prone" || sp.Effect == "restrained") && !f.Effects.has(sp.Effect) {
+		g.condition(f, Effect{ID: sp.Effect, Src: s.ID, Conc: sp.Conc && sp.Effect != "prone", DC: s.Sheet().SpellDC, Spell: spell})
 	}
 	return !saved
 }
 
 // guards reports whether a foe is close to a hero with spirits around them.
 func (s *Seat) guards(g *Party, f *Foe) bool {
-	return s.Effects.has("guardians") && apart(g.Combat.Spots[s.ID], g.Combat.Spots[f.ID]) <= 3
+	return s.Effects.has("guardians") && !f.Effects.has("banished") && apart(g.Combat.Spots[s.ID], g.Combat.Spots[f.ID]) <= rules.Spells[s.Conc].Size/5
 }
 
 // guard lets the spirits around the acting hero touch the foes they have come close to, once a turn.
 func (g *Party) guard(s *Seat) {
 	for _, f := range g.Combat.living() {
 		if s.guards(g, f) && g.Combat.Turn.once("guard:"+f.ID) {
-			g.burn(s, f, "spirit-guardians")
+			g.burn(s, f, s.Conc, s.Up)
 		}
 	}
 }
@@ -1056,8 +1127,29 @@ func (g *Party) extra(f *Foe) {
 // suffer is what a foe does to a hero besides the damage.
 func (g *Party) suffer(f *Foe, s *Seat, what string, dc, dmg int) {
 	name, k := s.Hero.Name, f.monster().Trick
-	if s.HP <= 0 || what == "" || what != "drained" && s.Effects.has(what) {
+	if s.HP <= 0 || what == "" || what != "drained" && s.Effects.has(what) || what == "drained" && s.Effects.has("lifeward") {
 		return
+	}
+	if s.Effects.has("unbound") && slices.Contains([]string{"grappled", "restrained", "paralyzed"}, what) {
+		g.event("good", "Nothing can hold %s.", "Nggak ada yang bisa nahan %s.", name)
+		return
+	}
+	charm := what == "lured"
+	if raging := s.Effects.has("rage") && s.Hero.is("barbarian", 6); (charm && (raging || g.guardian(s, 7) != nil)) || what == "scared" && (raging || s.Effects.has("heroism") || g.guardian(s, 10) != nil) || what == "poisoned" && s.Hero.is("druid", 10) {
+		g.event("good", "That has no hold on %s.", "Itu nggak mempan ke %s.", name)
+		return
+	}
+	if charm || what == "scared" { // Countercharm
+		for _, x := range g.prey() {
+			if x.Hero.is("bard", 7) && !slices.Contains(g.Combat.Reacted, x.ID) && !x.Effects.has(idle...) && g.touches(x, s, 6) == nil {
+				g.Combat.Reacted = append(g.Combat.Reacted, x.ID)
+				g.event("", "%s plays a bold tune, so %s can resist once more (Countercharm).", "%s mainin lagu pemberani, jadi %s bisa nyoba nahan sekali lagi (Countercharm).", x.Hero.Name, name)
+				if g.heroSave(s, "wis", dc, g.tr("the magic", "sihir itu"), false) {
+					return
+				}
+				break
+			}
+		}
 	}
 	e := Effect{ID: what, Src: f.ID, DC: dc, Conc: k != nil && k.Conc}
 	switch what {
@@ -1078,6 +1170,8 @@ func (g *Party) suffer(f *Foe, s *Seat, what string, dc, dmg int) {
 		g.event("bad", "%s cannot move a muscle and loses a turn.", "%s kaku nggak bisa gerak, jadi giliran berikutnya lewat.", name)
 	case "lured":
 		g.event("bad", "%s is enchanted and can only walk toward the song.", "%s kehipnotis, dan cuma bisa jalan ke arah nyanyian itu.", name)
+	case "scared":
+		g.event("bad", "%s is terrified and hits less often until the fear passes.", "%s ketakutan, jadi serangannya sering meleset sampai takutnya hilang.", name)
 	case "grappled":
 		g.event("bad", "%s is held by %s and cannot walk. Break free first!", "%s dipegangin %s dan nggak bisa jalan. Lepasin diri dulu!", name, f.Name)
 	case "restrained":
@@ -1165,7 +1259,13 @@ func (g *Party) follow(s *Seat, to string) {
 
 // blast is an area that catches a hero, who takes half with a good save.
 func (g *Party) blast(s *Seat, dmg int, save string, dc int, kind, why, by string) {
+	agile := save == "dex" && (s.Hero.is("monk", 7) || s.Hero.is("rogue", 7)) && !s.Effects.has(idle...) // Evasion
 	if g.heroSave(s, save, dc, why, false) {
+		if dmg /= 2; agile {
+			g.event("good", "%s slips away unharmed (Evasion).", "%s ngelak tanpa luka (Evasion).", s.Hero.Name)
+			return
+		}
+	} else if agile {
 		dmg /= 2
 	}
 	g.event("bad", "%s takes %d damage.", "%s kena %d damage.", s.Hero.Name, g.hurtHero(s, dmg, kind, by))
@@ -1187,7 +1287,7 @@ func (g *Party) foeStrike(f *Foe, s *Seat, a Blow) {
 	}
 	fury := m.Fury == "own" && f.HP <= f.Max/2 || m.Fury == "theirs" && s.HP < s.maxHP()
 	r := d20(a.Hit, pack || held || fury || s.Effects.has("reckless", "restrained") || s.Effects.has(helpless...) || s.Effects.has("prone") && n <= 1,
-		s.Effects.has("dodge", "hidden", "blur", "invisible") || s.Effects.has("prone") && n > 1 || (s.Effects.has("evilward") && f.monster().Unnatural) || f.Effects.has("restrained", "poisoned", "prone", "sapped", "blinded", "weakened") || f.Effects.has("grappled") && !f.held(s) || n > a.Range || (a.Long > a.Range && g.pressed(false, from)), false)
+		s.Effects.has("dodge", "hidden", "blur", "invisible", "unseen") || s.Effects.has("prone") && n > 1 || (s.Effects.has("evilward") && f.monster().Unnatural) || f.Effects.has("restrained", "poisoned", "prone", "sapped", "blinded", "weakened", "cowed") || slices.ContainsFunc(s.Effects, func(e Effect) bool { return e.ID == "braced" && e.Src == f.ID }) || f.Effects.has("grappled") && !f.held(s) || n > a.Range || (a.Long > a.Range && g.pressed(false, from)), false)
 	f.Effects.drop("sapped")
 	r.Total -= f.bane()
 	far := ""
@@ -1195,10 +1295,10 @@ func (g *Party) foeStrike(f *Foe, s *Seat, a Blow) {
 		far = g.tr(" from a distance", " dari jauh")
 	}
 	crit := r.Pick == 20 || r.Pick != 1 && r.Total >= ac && n <= 1 && s.Effects.has(helpless...)
-	if b := g.heckler(); b != nil && !crit && r.Pick != 1 && r.Total >= ac && r.Total < ac+3 {
+	if b := g.heckler(); b != nil && !crit && r.Pick != 1 && r.Total >= ac && r.Total < ac+b.Hero.muse()/2 {
 		b.Uses["inspire"]--
 		g.Combat.Reacted = append(g.Combat.Reacted, b.ID)
-		n := d(6)
+		n := d(b.Hero.muse())
 		r.Total -= n
 		g.event("", "%s mocks %s, who loses focus (−%d).", "%s ngeledek %s sampai buyar konsentrasinya (−%d).", b.Hero.Name, f.Name, n)
 	}
@@ -1259,10 +1359,25 @@ func (g *Party) foeStrike(f *Foe, s *Seat, a Blow) {
 	} else {
 		g.event("bad", "%s hits %s%s for %d damage (%d against AC %d).", "Serangan %s kena %s%s, %d damage (%d lawan AC %d).", f.Name, s.Hero.Name, far, dmg, r.Total, ac)
 	}
+	if s.Hero.has("multiattack") {
+		s.Effects.add(Effect{ID: "braced", Src: f.ID})
+	}
+	if s.Effects.has("fireshield") && n <= 1 && s.HP > 0 {
+		g.event("good", "Flames burn %s for %d damage.", "Api ngebakar %s, %d damage.", f.Name, g.hurtFoe(f, roll("2d8", false), "fire"))
+		if !f.alive() {
+			return
+		}
+	}
 	if a.Pull > 0 && s.HP > 0 {
 		g.drag(s, from, a.Pull)
 	}
 	g.suffer(f, s, a.Does, a.DC, dmg)
+	if dmg > 0 && n <= 1 && f.alive() && s.HP > 0 && s.Hero.is("barbarian", 10) && !slices.Contains(g.Combat.Reacted, s.ID) && !s.Effects.has(idle...) { // Retaliation
+		g.Combat.Reacted = append(g.Combat.Reacted, s.ID)
+		g.event("good", "%s strikes right back!", "%s langsung bales nyerang!", s.Hero.Name)
+		g.strike(s, f, s.Sheet().melee())
+		return
+	}
 	if _, seen := g.sight(to, from); dmg > 0 && seen && n <= rules.Spells["hellish-rebuke"].Range/5 && g.ready(s, "hellish-rebuke") {
 		g.rebuke(s, f)
 	}
@@ -1308,7 +1423,7 @@ type boardView struct {
 
 func (g *Party) board(s *Seat) *boardView {
 	c, sh := g.Combat, s.Sheet()
-	here, free := c.Spots[s.ID], c.Turn.Free || s.Effects.has("hidden", "invisible")
+	here, free := c.Spots[s.ID], c.Turn.Free || s.Effects.has("hidden", "invisible", "unseen")
 	v := &boardView{Aims: map[string]map[string]Aim{}, Areas: map[string][]Area{}, Reach: []squareView{}}
 	ways := g.ways(s.ID, g.steps(s), free)
 	for sq := range cols * rows {

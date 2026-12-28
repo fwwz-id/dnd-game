@@ -2,6 +2,7 @@ package game
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 )
@@ -31,6 +32,8 @@ type Option struct {
 	Wise    []string         `json:"wise"`   // skills that Wisdom adds to
 	Always  map[int][]string `json:"always"` // spells that come on top of the prepared ones
 	AtWill  []string         `json:"atWill"` // spells that need no slot
+	Resist  map[int]string   `json:"resist"` // a kind of damage, by level
+	Needs   string           `json:"needs"`  // another option
 }
 
 // Decision is a choice as its player sees it now.
@@ -43,7 +46,7 @@ type Decision struct {
 }
 
 // upTo is the entry for the highest level that a hero has reached.
-func upTo(levels map[int]int, level int) (n int) {
+func upTo[T any](levels map[int]T, level int) (n T) {
 	for l := range level + 1 {
 		if v, ok := levels[l]; ok {
 			n = v
@@ -64,7 +67,25 @@ var feat = Choice{ID: "feat", Name: "Feat", Pick: map[int]int{4: 1}, From: []str
 
 func (h *Hero) grappler() bool { return h.Level >= 4 && h.decide(feat)[0] == "grappler" }
 
-// boosts is what the points of level 4 add to the scores.
+// raises is the levels that bring two more ability points.
+func (c Class) raises() []int {
+	if c.Raises != nil {
+		return c.Raises
+	}
+	return []int{4, 8, 12, 16}
+}
+
+// points is how many ability points a hero has got by now.
+func (h *Hero) points() (n int) {
+	for _, l := range rules.Classes[h.Cls].raises() {
+		if h.Level >= l {
+			n += 2
+		}
+	}
+	return n
+}
+
+// boosts is what those points add to the scores.
 func (h *Hero) boosts() map[string]int {
 	b := map[string]int{}
 	if h.Level >= 4 {
@@ -83,9 +104,7 @@ func (h *Hero) choices() (list []Choice) {
 		when = "rest"
 	}
 	if n := c.Cantrips; n > 0 {
-		if h.Level >= 4 {
-			n++
-		}
+		n += upTo(map[int]int{4: 1, 10: 2}, h.Level)
 		for _, id := range h.picks("order") {
 			n += rules.Options[id].More
 		}
@@ -95,14 +114,17 @@ func (h *Hero) choices() (list []Choice) {
 		list = append(list, Choice{ID: "spells", Name: "Prepared spells", Pick: map[int]int{1: c.Prepared[h.Level]}, When: when})
 	}
 	if h.Level >= 4 {
-		n := 2
+		n := h.points()
 		if h.grappler() {
-			n = 1
+			n--
 		}
 		list = append(list, feat, Choice{ID: "asi", Name: "Ability points", Pick: map[int]int{4: n}})
 	}
 	return slices.DeleteFunc(list, func(x Choice) bool { return upTo(x.Pick, h.Level) == 0 })
 }
+
+// wilder is the druid level at which stronger animals can be picked, by their XP.
+var wilder = map[int]int{100: 4, 200: 8}
 
 // offer is what a hero can pick from, best first.
 func (h *Hero) offer(x Choice) []string {
@@ -129,17 +151,39 @@ func (h *Hero) offer(x Choice) []string {
 	case "asi": // each point is a pick of its own, so that two can go to one ability
 		var from []string
 		for _, k := range c.Prime {
-			if grappler := h.grappler(); !grappler {
-				from = append(from, k, k+"2")
-			} else if k == "str" || k == "dex" {
+			most := min(h.points(), 20-h.Base[k]-h.Bonus[k])
+			if h.points() == 2 && h.grappler() { // the feat itself gives one point
+				if most = min(1, most); k != "str" && k != "dex" {
+					continue
+				}
+			}
+			if most > 0 {
 				from = append(from, k)
+			}
+			for i := 2; i <= most; i++ {
+				from = append(from, fmt.Sprint(k, i))
 			}
 		}
 		return from
+	case "discoveries", "intervention":
+		lists := []string{"cleric"}
+		if x.ID == "discoveries" {
+			lists = append(lists, "druid", "wizard")
+		}
+		var from []string
+		for l := len(c.Slots[h.Level]); l >= 0; l-- {
+			for _, cls := range lists {
+				from = union(from, spellsFor(cls, l))
+			}
+		}
+		return slices.DeleteFunc(union(x.From, from), func(id string) bool {
+			sp := rules.Spells[id]
+			return slices.Contains(c.Always[1], id) || x.ID == "discoveries" && slices.Contains(sp.Classes, h.Cls) || x.ID == "intervention" && (sp.Level == 0 || sp.Level > 5 || sp.Kind == "reaction")
+		})
 	case "expertise":
 		return slices.DeleteFunc(byClass(h.trained()), func(id string) bool { return x.From != nil && !slices.Contains(x.From, id) })
 	case "cantrips", "spells":
-		var from, story []string
+		var from, story, others []string
 		for l := range len(c.Slots[h.Level]) + 1 {
 			if (l == 0) != (x.ID == "cantrips") {
 				continue
@@ -153,13 +197,20 @@ func (h *Hero) offer(x Choice) []string {
 				}
 			}
 			from = append(useful, from...)
+			if l > 0 && h.is("bard", 10) { // Magical Secrets
+				others = slices.Concat(spellsFor("cleric", l), spellsFor("druid", l), spellsFor("wizard", l), others)
+			}
 		}
 		given := h.given()
 		from = slices.DeleteFunc(append(from, story...), func(id string) bool { return slices.Contains(given, id) })
 		// The spells that came later go last, so that a hero whose player never chose keeps their magic.
-		return slices.Concat(slices.DeleteFunc(slices.Clone(from), func(id string) bool { return later[id] }), slices.DeleteFunc(from, func(id string) bool { return !later[id] }))
+		from = slices.Concat(slices.DeleteFunc(slices.Clone(from), func(id string) bool { return later[id] }), slices.DeleteFunc(slices.Clone(from), func(id string) bool { return !later[id] }))
+		return union(from, slices.DeleteFunc(others, func(id string) bool { return slices.Contains(given, id) }))
 	}
-	return slices.DeleteFunc(slices.Clone(x.From), func(id string) bool { return rules.Options[id].Level > h.Level })
+	return slices.DeleteFunc(slices.Clone(x.From), func(id string) bool {
+		o := rules.Options[id]
+		return max(o.Level, wilder[rules.Monsters[id].XP]) > h.Level || o.Needs != "" && !slices.Contains(h.Picks[x.ID], o.Needs)
+	})
 }
 
 // chosen is what the player picked for a choice, before the game fills it up.
@@ -180,7 +231,11 @@ func (h *Hero) chosen(id string) []string {
 }
 
 func (h *Hero) decide(x Choice) []string {
-	from, n := h.offer(x), upTo(x.Pick, h.Level)
+	n := upTo(x.Pick, h.Level)
+	if n == 0 {
+		return nil
+	}
+	from := h.offer(x)
 	got := slices.DeleteFunc(slices.Clone(h.chosen(x.ID)), func(id string) bool { return !slices.Contains(from, id) })
 	got = union(got, from)
 	return got[:min(n, len(got))]
@@ -219,6 +274,35 @@ func (h *Hero) has(option string) bool { return slices.Contains(h.options(), opt
 // is reports whether a hero is of a class and has reached a level.
 func (h *Hero) is(cls string, level int) bool { return h.Cls == cls && h.Level >= level }
 
+// tier is how many dice a cantrip has.
+func (h *Hero) tier() int {
+	n := 1
+	for _, l := range []int{5, 11, 17} {
+		if h.Level >= l {
+			n++
+		}
+	}
+	return n
+}
+
+// die is the size of a die that grows with the hero.
+func (h *Hero) die(from int, levels ...int) int {
+	for _, l := range levels {
+		if h.Level >= l {
+			from += 2
+		}
+	}
+	return from
+}
+
+func (h *Hero) martialDie() int { return h.die(6, 5, 11, 17) }
+
+// muse is the die of Bardic Inspiration.
+func (h *Hero) muse() int { return h.die(6, 5, 10, 15) }
+
+// anger is what rage adds to the damage.
+func (h *Hero) anger() int { return upTo(map[int]int{1: 2, 9: 3, 16: 4}, h.Level) }
+
 // class is the hero's class with the training from their options.
 func (h *Hero) class() Class {
 	c := rules.Classes[h.Cls]
@@ -231,7 +315,7 @@ func (h *Hero) class() Class {
 
 // given is the spells that a hero always has, on top of the ones they pick.
 func (h *Hero) given() []string {
-	ids := spellsBy(rules.Classes[h.Cls].Always, h.Level)
+	ids := append(spellsBy(rules.Classes[h.Cls].Always, h.Level), h.picks("discoveries")...)
 	for _, id := range h.options() {
 		ids = append(append(ids, spellsBy(rules.Options[id].Always, h.Level)...), rules.Options[id].AtWill...)
 	}

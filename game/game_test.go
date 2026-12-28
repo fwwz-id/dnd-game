@@ -83,7 +83,7 @@ func press(g *Party, s *Seat) Action {
 	}
 	for _, id := range slices.Concat(sh.Cantrips, sh.Spells) {
 		sp := rules.Spells[id]
-		sp.Bonus = sp.Bonus || s.meta() == "quickened" && !t.Cast
+		sp.Bonus = sp.Bonus || slices.Contains(s.metas(), "quickened") && !t.Cast
 		if sp.hostile() && len(b.Aims[id]) == 0 && (len(b.Areas[id]) == 0 || b.Areas[id][0].score < 10) {
 			continue
 		}
